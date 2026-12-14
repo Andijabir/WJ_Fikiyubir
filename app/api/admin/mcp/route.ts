@@ -1,0 +1,213 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { authenticateAdmin } from '@/lib/wjf/auth';
+import {
+  launchCommittedProposal,
+  pullResponseCode,
+  verifyProposalCommitCode,
+} from '@/lib/wjf/mcp-handshake';
+import { normalizePublicBaseUrl } from '@/lib/wjf/mcp-transport';
+import { addNotification, getState, saveState } from '@/lib/wjf/store';
+import { startCloudflaredTunnel, stopCloudflaredTunnelSync } from '@/lib/wjf/tunnel';
+import type { McpMode } from '@/lib/wjf/types';
+
+export async function POST(req: NextRequest) {
+  const admin = authenticateAdmin(req);
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== 'object') {
+    return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+  }
+  const state = getState();
+
+  if (body.action === 'pull_response') {
+    try {
+      const { proposal, responseCode } = pullResponseCode(
+        state,
+        String(body.challengeCode ?? '')
+      );
+      saveState(state);
+      return NextResponse.json({
+        ok: true,
+        proposalId: proposal.id,
+        challengeCode: proposal.challengeCode,
+        responseCode,
+        title: proposal.title,
+        kind: proposal.kind,
+      });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Unable to pull response code' },
+        { status: 400 }
+      );
+    }
+  }
+
+  if (body.action === 'verify_commit') {
+    try {
+      const proposal = verifyProposalCommitCode(
+        state,
+        String(body.proposalId ?? ''),
+        String(body.commitCode ?? '')
+      );
+      return NextResponse.json({
+        ok: true,
+        proposalId: proposal.id,
+        title: proposal.title,
+        kind: proposal.kind,
+        payload: proposal.payload,
+      });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Invalid commit code' },
+        { status: 400 }
+      );
+    }
+  }
+
+  if (body.action === 'accept_launch') {
+    try {
+      const proposal = launchCommittedProposal(
+        state,
+        String(body.proposalId ?? ''),
+        String(body.commitCode ?? '')
+      );
+      saveState(state);
+      addNotification({
+        category: 'security',
+        severity: 'info',
+        title: 'MCP Proposal Launched',
+        message: `${proposal.title}: ${proposal.appliedSummary ?? 'Applied to WJF'}`,
+      });
+      return NextResponse.json({
+        ok: true,
+        proposalId: proposal.id,
+        appliedSummary: proposal.appliedSummary,
+      });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Launch failed' },
+        { status: 400 }
+      );
+    }
+  }
+
+  if (body.action === 'reject_proposal') {
+    const proposal = state.mcpProposals.find((p) => p.id === body.proposalId);
+    if (!proposal) {
+      return NextResponse.json({ error: 'Proposal not found' }, { status: 404 });
+    }
+    proposal.status = 'rejected';
+    proposal.updatedAt = new Date().toISOString();
+    saveState(state);
+    return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === 'start_tunnel') {
+    const tunnel = await startCloudflaredTunnel();
+    if (tunnel.status === 'running' && tunnel.url) {
+      state.mcp.publicBaseUrl = tunnel.url;
+      saveState(state);
+      addNotification({
+        category: 'system',
+        severity: 'info',
+        title: 'Cloudflared Tunnel Active',
+        message: `MCP Bridge exposed at ${tunnel.url}${state.mcp.endpointPath}`,
+      });
+      return NextResponse.json({ ok: true, tunnel, mcp: state.mcp });
+    }
+    return NextResponse.json(
+      {
+        error: tunnel.error || 'Failed to start Cloudflared tunnel',
+        tunnel,
+      },
+      { status: 502 }
+    );
+  }
+
+  if (body.action === 'stop_tunnel') {
+    const tunnel = stopCloudflaredTunnelSync();
+    if (state.mcp.publicBaseUrl && /\.trycloudflare\.com$/i.test(state.mcp.publicBaseUrl)) {
+      state.mcp.publicBaseUrl = undefined;
+      saveState(state);
+    }
+    return NextResponse.json({ ok: true, tunnel, mcp: state.mcp });
+  }
+
+  const validModes: McpMode[] = ['read_only', 'read_propose', 'full_authority'];
+  const nextMode: McpMode = validModes.includes(body.mode as McpMode)
+    ? (body.mode as McpMode)
+    : state.mcp.mode;
+
+  let nextPublicBaseUrl = state.mcp.publicBaseUrl;
+  if (body.publicBaseUrl !== undefined) {
+    const normalized = normalizePublicBaseUrl(String(body.publicBaseUrl ?? ''));
+    if (!normalized.ok) {
+      return NextResponse.json({ error: normalized.error }, { status: 400 });
+    }
+    nextPublicBaseUrl = normalized.url;
+  }
+
+  const toolsPatch =
+    body.allowedTools && typeof body.allowedTools === 'object'
+      ? (body.allowedTools as Partial<Record<keyof typeof state.mcp.allowedTools, unknown>>)
+      : {};
+
+  state.mcp = {
+    enabled: body.enabled !== undefined ? Boolean(body.enabled) : state.mcp.enabled,
+    mode: nextMode,
+    endpointPath: '/api/v1/mcp',
+    publicBaseUrl: nextPublicBaseUrl,
+    requireToken:
+      body.requireToken !== undefined ? Boolean(body.requireToken) : state.mcp.requireToken,
+    censored:
+      body.censored !== undefined ? Boolean(body.censored) : state.mcp.censored,
+    allowedTools: {
+      manage_auth:
+        toolsPatch.manage_auth !== undefined
+          ? Boolean(toolsPatch.manage_auth)
+          : state.mcp.allowedTools.manage_auth,
+      query_database:
+        toolsPatch.query_database !== undefined
+          ? Boolean(toolsPatch.query_database)
+          : state.mcp.allowedTools.query_database,
+      list_storage:
+        toolsPatch.list_storage !== undefined
+          ? Boolean(toolsPatch.list_storage)
+          : state.mcp.allowedTools.list_storage,
+      invoke_function:
+        toolsPatch.invoke_function !== undefined
+          ? Boolean(toolsPatch.invoke_function)
+          : state.mcp.allowedTools.invoke_function,
+      manage_gateway:
+        toolsPatch.manage_gateway !== undefined
+          ? Boolean(toolsPatch.manage_gateway)
+          : state.mcp.allowedTools.manage_gateway,
+      get_analytics:
+        toolsPatch.get_analytics !== undefined
+          ? Boolean(toolsPatch.get_analytics)
+          : state.mcp.allowedTools.get_analytics,
+      get_server_health:
+        toolsPatch.get_server_health !== undefined
+          ? Boolean(toolsPatch.get_server_health)
+          : state.mcp.allowedTools.get_server_health,
+      run_terminal:
+        toolsPatch.run_terminal !== undefined
+          ? Boolean(toolsPatch.run_terminal)
+          : state.mcp.allowedTools.run_terminal,
+      list_notifications:
+        toolsPatch.list_notifications !== undefined
+          ? Boolean(toolsPatch.list_notifications)
+          : state.mcp.allowedTools.list_notifications,
+      manage_retention:
+        toolsPatch.manage_retention !== undefined
+          ? Boolean(toolsPatch.manage_retention)
+          : state.mcp.allowedTools.manage_retention,
+    },
+  };
+
+  saveState(state);
+  return NextResponse.json({ ok: true, mcp: state.mcp });
+}

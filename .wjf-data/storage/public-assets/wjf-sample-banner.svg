@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <rect width="640" height="360" fill="#0f172a"/>
+  <rect x="32" y="32" width="576" height="296" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <rect x="64" y="88" width="120" height="8" rx="4" fill="#0f766e"/>
+  <text x="64" y="148" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="28" font-weight="700">WJ_Fikiyubir Storage</text>
+  <text x="64" y="186" fill="#94a3b8" font-family="monospace" font-size="15">GET /api/v1/storage/files/public-assets/wjf-sample-banner.svg</text>
+  <text x="64" y="268" fill="#64748b" font-family="system-ui, sans-serif" font-size="14">Self-hosted object storage ready for static sites and apps.</text>
+</svg>

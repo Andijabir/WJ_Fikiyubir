@@ -1,0 +1,6 @@
+{
+  "name": "WJ_Fikiyubir (WJF)",
+  "description": "Self-hosted Backend-as-a-Service with PostgreSQL, object storage, auth, functions, gateway routing, MCP bridge, terminal, and server monitoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

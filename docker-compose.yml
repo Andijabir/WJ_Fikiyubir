@@ -1,0 +1,45 @@
+services:
+  wjf-postgres:
+    image: postgres:16-alpine
+    container_name: wjf-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wjf
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-strong-password}
+      POSTGRES_DB: wjf
+    volumes:
+      - wjf_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wjf -d wjf"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  wjf-backend:
+    build: .
+    container_name: wjf-backend
+    restart: unless-stopped
+    ports:
+      - "${WJF_PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: postgresql://wjf:${POSTGRES_PASSWORD:-change-me-strong-password}@wjf-postgres:5432/wjf
+      WJF_SESSION_SECRET: ${WJF_SESSION_SECRET:-replace-with-64-char-random-hex}
+      WJF_DATA_DIR: /app/.wjf-data
+      WJF_BACKUP_DIR: /app/.wjf-backups
+    volumes:
+      - wjf_storage_data:/app/.wjf-data
+      - wjf_backup_data:/app/.wjf-backups
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    depends_on:
+      wjf-postgres:
+        condition: service_healthy
+
+volumes:
+  wjf_pg_data:
+  wjf_storage_data:
+  wjf_backup_data:

@@ -1,0 +1,290 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { authenticateAdmin, hasAdminConfigured } from '@/lib/wjf/auth';
+import {
+  generateApiKey,
+  hashPassword,
+  signToken,
+  verifyPassword,
+} from '@/lib/wjf/crypto';
+import { checkRateLimit, clearRateLimit, getClientIp, peekRateLimit } from '@/lib/wjf/rate-limit';
+import { addNotification, getState, saveState } from '@/lib/wjf/store';
+import { verifyTotpCode } from '@/lib/wjf/totp';
+import { generateDeletionSeed } from '@/lib/wjf/uninstall';
+
+export const dynamic = 'force-dynamic';
+
+function isHttpsRequest(req: NextRequest): boolean {
+  const forwarded = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  return forwarded === 'https' || req.nextUrl.protocol === 'https:';
+}
+
+function attachSessionCookie(res: NextResponse, req: NextRequest, token: string): void {
+  const maxAge = 60 * 60 * 24;
+  if (isHttpsRequest(req)) {
+    res.headers.append(
+      'Set-Cookie',
+      `wjf_admin_session=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`
+    );
+  } else {
+    res.headers.append(
+      'Set-Cookie',
+      `wjf_admin_session=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`
+    );
+  }
+}
+
+function clearSessionCookie(res: NextResponse, req: NextRequest): void {
+  if (isHttpsRequest(req)) {
+    res.headers.append(
+      'Set-Cookie',
+      'wjf_admin_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned'
+    );
+  } else {
+    res.headers.append(
+      'Set-Cookie',
+      'wjf_admin_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax'
+    );
+  }
+}
+
+export async function GET(req: NextRequest) {
+  const configured = hasAdminConfigured();
+  const session = authenticateAdmin(req);
+  const state = getState();
+
+  let token: string | null = null;
+  if (session) {
+    token = signToken(
+      { sub: session.sub, email: session.email, role: 'wjf_admin' },
+      60 * 60 * 24
+    );
+  }
+
+  return NextResponse.json(
+    {
+      configured,
+      authenticated: Boolean(session),
+      token,
+      admin: session
+        ? {
+            email: session.email,
+            username: state.admin?.username ?? 'admin',
+            mfaEnabled: Boolean(state.admin?.mfa?.enabled),
+          }
+        : null,
+    },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
+}
+
+export async function POST(req: NextRequest) {
+  let body: {
+    action?: 'setup' | 'login' | 'logout';
+    email?: string;
+    username?: string;
+    password?: string;
+    totpCode?: string;
+  };
+
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+  }
+
+  const action = body.action ?? 'login';
+
+  if (action === 'logout') {
+    const res = NextResponse.json({ ok: true });
+    clearSessionCookie(res, req);
+    return res;
+  }
+
+  const failBucketKey = `admin:session:fail:${getClientIp(req)}`;
+  const rl = peekRateLimit(failBucketKey, 10, 5 * 60_000);
+  if (!rl.allowed) {
+    if (hasAdminConfigured()) {
+      addNotification({
+        category: 'security',
+        severity: 'warning',
+        title: 'Admin Login Rate Limit Triggered',
+        message: 'Multiple failed admin authentication attempts were throttled.',
+      });
+    }
+    return NextResponse.json(
+      { error: 'Too many failed authentication attempts. Wait a few minutes before retrying.' },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+    );
+  }
+
+  const recordFailure = () => checkRateLimit(failBucketKey, 10, 5 * 60_000);
+
+  const state = getState();
+
+  if (action === 'setup') {
+    if (hasAdminConfigured()) {
+      return NextResponse.json(
+        { error: 'Admin account is already configured. Please sign in.' },
+        { status: 409 }
+      );
+    }
+
+    const email = (body.email ?? '').trim().toLowerCase();
+    const username = (body.username ?? 'admin').trim() || 'admin';
+    const password = body.password ?? '';
+
+    if (!email || !email.includes('@')) {
+      return NextResponse.json({ error: 'Valid admin email is required' }, { status: 400 });
+    }
+    if (password.length < 8) {
+      return NextResponse.json(
+        { error: 'Admin password must be at least 8 characters' },
+        { status: 400 }
+      );
+    }
+
+    const now = new Date().toISOString();
+    const deletionSeed = generateDeletionSeed();
+    state.admin = {
+      email,
+      username,
+      passwordHash: hashPassword(password),
+      deletionSeedHash: hashPassword(deletionSeed),
+      createdAt: now,
+      lastLoginAt: now,
+    };
+
+    // Provision one initial public_anon API token so static-site embeds work immediately
+    let starterApiKey: string | null = null;
+    if (state.apiTokens.length === 0) {
+      const generated = generateApiKey('public_anon');
+      starterApiKey = generated.rawToken;
+      state.apiTokens.push({
+        id: `tok_${Date.now()}`,
+        name: 'Default Public Key',
+        scope: 'public_anon',
+        prefix: generated.prefix,
+        keyHash: generated.keyHash,
+        createdAt: now,
+        lastUsedAt: null,
+        revoked: false,
+      });
+    }
+
+    saveState(state);
+    addNotification({
+      category: 'security',
+      severity: 'info',
+      title: 'Admin Account Claimed',
+      message: `Root admin account (${email}) was configured with an 8-word deletion seed.`,
+    });
+
+    const token = signToken(
+      { sub: 'wjf_admin', email, role: 'wjf_admin' },
+      60 * 60 * 24
+    );
+
+    const res = NextResponse.json({
+      ok: true,
+      token,
+      starterApiKey,
+      deletionSeed,
+      admin: { email, username },
+    });
+    attachSessionCookie(res, req, token);
+    return res;
+  }
+
+  // Login flow
+  if (!hasAdminConfigured()) {
+    return NextResponse.json(
+      { error: 'No admin account configured yet. Complete initial setup first.' },
+      { status: 400 }
+    );
+  }
+
+  const emailInput = (body.email ?? '').trim().toLowerCase();
+  const password = body.password ?? '';
+  if (!password) {
+    return NextResponse.json({ error: 'Password is required' }, { status: 400 });
+  }
+
+  const envOverride = process.env.WJF_ADMIN_PASSWORD?.trim();
+  if (envOverride) {
+    if (password !== envOverride) {
+      recordFailure();
+      return NextResponse.json({ error: 'Invalid admin credentials' }, { status: 401 });
+    }
+    if (state.admin?.mfa?.enabled) {
+      const code = (body.totpCode ?? '').trim();
+      if (!code) {
+        return NextResponse.json({ ok: false, mfaRequired: true });
+      }
+      if (!verifyTotpCode(state.admin.mfa.secret, code)) {
+        recordFailure();
+        return NextResponse.json(
+          { ok: false, mfaRequired: true, error: 'Invalid 6-digit authenticator code' },
+          { status: 401 }
+        );
+      }
+    }
+    clearRateLimit(failBucketKey);
+    const adminEmail = emailInput || state.admin?.email || 'admin@wjf.local';
+    const token = signToken(
+      { sub: 'wjf_admin', email: adminEmail, role: 'wjf_admin' },
+      60 * 60 * 24
+    );
+    const res = NextResponse.json({
+      ok: true,
+      token,
+      admin: { email: adminEmail, username: state.admin?.username ?? 'admin' },
+    });
+    attachSessionCookie(res, req, token);
+    return res;
+  }
+
+  if (!state.admin) {
+    return NextResponse.json({ error: 'Admin account missing' }, { status: 401 });
+  }
+
+  const emailMatches =
+    !emailInput ||
+    emailInput === state.admin.email.toLowerCase() ||
+    emailInput === state.admin.username.toLowerCase();
+
+  if (!emailMatches || !verifyPassword(password, state.admin.passwordHash)) {
+    recordFailure();
+    return NextResponse.json({ error: 'Invalid admin credentials' }, { status: 401 });
+  }
+
+  if (state.admin.mfa?.enabled) {
+    const code = (body.totpCode ?? '').trim();
+    if (!code) {
+      return NextResponse.json({ ok: false, mfaRequired: true });
+    }
+    if (!verifyTotpCode(state.admin.mfa.secret, code)) {
+      recordFailure();
+      return NextResponse.json(
+        { ok: false, mfaRequired: true, error: 'Invalid 6-digit authenticator code' },
+        { status: 401 }
+      );
+    }
+  }
+
+  clearRateLimit(failBucketKey);
+  state.admin.lastLoginAt = new Date().toISOString();
+  saveState(state);
+
+  const token = signToken(
+    { sub: 'wjf_admin', email: state.admin.email, role: 'wjf_admin' },
+    60 * 60 * 24
+  );
+
+  const res = NextResponse.json({
+    ok: true,
+    token,
+    admin: { email: state.admin.email, username: state.admin.username },
+  });
+  attachSessionCookie(res, req, token);
+  return res;
+}

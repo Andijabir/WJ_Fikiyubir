@@ -1,11 +1,168 @@
-<div align="center">
+# WJ_Fikiyubir (WJF)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Context Protocol (MCP) bridge, relational database + RLS + anti-injection engine, local object storage, sandboxed edge functions, API gateway, TOTP MFA, and verified backup/uninstall tooling.
 
-  <h1>Built with AI Studio</h2>
+---
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Core Capabilities
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+- **Database Engine & RLS**: Embedded transactional relational store out of the box (no external DB required) or optional external PostgreSQL via `DATABASE_URL`, with SQL editor (`SHOW TABLES`, `SELECT ... ORDER BY ... LIMIT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`, `DROP TABLE`), Row-Level Security policies (`public_read`, `authenticated`, `owner_only`, `admin_only`), and anti-injection AST/statement guards.
+- **Auth, Tokens & MFA**: Scrypt password hashing, HMAC-SHA256 session cookies and scoped API keys (`public_anon`, `service_role`, `mcp_agent`), one-time onboarding key & deletion-seed confirmation gate, and RFC 6238 TOTP Multi-Factor Authentication.
+- **Object Storage**: Bucket isolation with public/private read controls, multipart upload & static serving (`/api/v1/storage/files/[bucket]/[...key]`), path-traversal confinement, and sandboxed MCP deletion.
+- **Edge Functions & API Gateway**: Sandboxed async `(input, context)` JavaScript functions invoked at `/api/v1/fn/[slug]`, plus configurable gateway routes (`/api/v1/gateway/[...path]`) and execution logs.
+- **MCP Bridge & OpenBot Compatibility**: Streamable HTTP (`2025-03-26` & `2024-11-05`), SSE streaming (`Accept: text/event-stream`), JSON-RPC batching, `resources/list` + `resources/read` (`wjf://docs/*`), `prompts/list` + `prompts/get` (`wjf_quickstart`), built-in `get_mcp_docs` & `/api/v1/mcp/docs`, Censored Mode redaction, 3-step `read_propose` challenge-response-commit handshake, `full_authority` immediate apply, and one-click Cloudflared quick tunnels (`trycloudflare.com`).
+- **Lifecycle, Retention & Uninstall**: Scheduled/manual retention cleanup policies, atomic state backup snapshots (`wjf-state.bak.json`), `/api/v1/health` probe, browser + persistent server ZIP export (`WJF_BACKUP_DIR`), and seed-verified full instance wipe.
 
-</div>
+---
+
+## Quick Start (Local Node.js)
+
+Requires Node.js 20+.
+
+```bash
+git clone <your-repo-url> wj-fikiyubir
+cd wj-fikiyubir
+cp .env.example .env
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000` in your browser:
+1. Claim the initial **Admin Account** (email + passcode).
+2. Copy both your **Starter Public API Key** and your **8-Word Deletion Seed** from the onboarding gate, then click **Done**.
+3. Open **Database**, **Storage**, **Functions**, **API Tokens**, **Security**, or **MCP Bridge** from the console sidebar.
+
+For production builds:
+
+```bash
+npm run build
+npm run start
+```
+
+---
+
+## Docker & One-Line Server Deployment
+
+### Option A — Docker Compose (from cloned repo)
+
+```bash
+docker compose up -d --build
+```
+
+`docker-compose.yml` provisions:
+- `wjf-backend` on port `3000` with persistent volumes `wjf_data` (`/app/.wjf-data`) and `wjf_backup_data` (`/app/.wjf-backups`), plus a container healthcheck on `/api/v1/health`.
+- Optional `wjf-postgres` (`postgres:16-alpine`) behind the `--profile postgres` flag:
+
+```bash
+docker compose --profile postgres up -d --build
+```
+
+### Option B — One-Line Linux Installer (`install.sh`)
+
+When deploying from GitHub onto a fresh Linux host (requires `root`/`sudo`; installs Docker Engine + Compose automatically if absent):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/<user>/<repo>/main/public/install.sh | sudo WJF_REPO_URL=https://github.com/<user>/<repo>.git bash
+```
+
+Supported flags and environment variables:
+- `--dir /opt/wjf` (`WJF_DIR`): target host directory
+- `--port 3000` (`WJF_PORT`): exposed HTTP port
+- `--repo <git-url>` (`WJF_REPO_URL`): repository to clone or update
+- `--branch main` (`WJF_BRANCH`): Git branch to check out
+- `--uninstall`: stop and remove WJF containers while preserving backups in `./backups`
+- `--uninstall --purge`: stop containers **and** delete `./data`, `./postgres`, and `./backups`
+
+A running WJF instance also serves a configured copy of the script at `GET /api/install.sh` (supports `?repo=...&branch=...&uninstall=1`).
+
+---
+
+## Environment Variables
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `APP_URL` | No | Public origin URL shown in MCP config and health metadata (default `http://localhost:3000`). |
+| `DATABASE_URL` | No | PostgreSQL connection string. If unset, WJF runs its embedded relational store in `WJF_DATA_DIR`. |
+| `WJF_ADMIN_PASSWORD` | No | Optional env passcode fallback for headless/pre-seeded admin setups. |
+| `WJF_SESSION_SECRET` | No | Optional HMAC signing secret. When omitted, WJF generates and persists a secret in `WJF_DATA_DIR/.wjf-session.secret`. |
+| `WJF_DATA_DIR` | No | Directory for state JSON, backup snapshot, secret file, and uploaded objects (default `./.wjf-data`). |
+| `WJF_BACKUP_DIR` | No | Directory for uninstall ZIP archives (default `<parent-of-WJF_DATA_DIR>/.wjf-backups`, outside data wipe scope). |
+
+---
+
+## Security Architecture
+
+- **Admin Passcode & Session Signing**: Passcodes use per-salt `crypto.scryptSync` + constant-time `crypto.timingSafeEqual`. Sessions and deletion tokens are HMAC-SHA256 signed with cookie flags `HttpOnly`, `SameSite=Lax`, and `Path=/`.
+- **Two-Factor Authentication (TOTP MFA)**: Enroll standard authenticator apps (`otpauth://` + manual secret) under **Security**. Login requires a valid 6-digit TOTP code whenever MFA is enabled.
+- **Sliding-Window Rate Limiting**: Built-in rate limiting on admin login, app user login/signup, MCP requests, and gateway invocations.
+- **SQL Anti-Injection & RLS**: Multi-statement stacked queries (`;`), SQL comments (`--`, `/*`), and dangerous PostgreSQL system functions (`pg_sleep`, `pg_read_file`, `lo_import`, `COPY ... PROGRAM`, `ALTER SYSTEM`, `DROP DATABASE`) are rejected before execution. End-user queries pass through table RLS checks.
+- **SSRF & Storage Confinement**: Outbound webhooks reject loopback, link-local, and RFC1918 private IPs; object storage resolves paths inside `<dataDir>/storage/<bucket>/<key>` and blocks `..` escapes and wildcards.
+- **Data Censored Mode**: Optional MCP toggle that redacts row text/URLs, emails, storage keys, analytics paths, and notification bodies while blocking `WHERE` / `SUBSTR` inference probes.
+- **8-Word Deletion Seed & Safe Uninstall**: Generated once at initial setup. Deleting the instance requires verifying the seed, choosing **Download Backup ZIP + Wipe** (saves ZIP locally and in `WJF_BACKUP_DIR`) or **Wipe Clean Immediately** (requires re-entering the seed), and accepting three explicit waivers.
+
+---
+
+## MCP Bridge & OpenBot Guide
+
+WJF exposes an MCP-compliant endpoint at **`/api/v1/mcp`** and full live documentation at **`/api/v1/mcp/docs`**.
+
+### Authentication Headers
+Create a token with **`mcp_agent`** or **`service_role`** scope in **API Tokens** (note: `public_anon` tokens cannot access MCP). Agents may authenticate using any of:
+- `Authorization: Bearer wjf_mcp_...`
+- `Authorization: wjf_mcp_...`
+- `x-wjf-key: wjf_mcp_...`
+
+### Authority Modes
+1. **`read_only`**: Schema, buckets, functions, gateway routes, analytics, and health only.
+2. **`read_propose`**: AI proposes SQL, functions, gateway routes, or `storage_delete` actions via `propose_change`, receiving a 6-char `challengeCode`. The admin approves via Challenge -> Response -> Commit in **MCP Bridge**, inspecting payloads before launch.
+3. **`full_authority`**: AI can execute `apply_change`, `delete_storage_object`, `invoke_function`, and sandboxed terminal storage deletes (`rm -rf <bucket>/<key>` / `wjf storage rm <bucket>/<key>`) immediately. Host OS paths remain permanently blocked (`403`).
+
+### Built-in MCP Documentation & Resources
+External agents can inspect the contract programmatically at any time:
+- Call tool `get_mcp_docs` (`topic`: `"all" | "modes" | "payloads" | "handler" | "storage" | "ui"`).
+- Read MCP resources `wjf://docs` or `wjf://docs/modes`, `/payloads`, `/handler`, `/storage`, `/ui`.
+- Fetch `GET /api/v1/mcp/docs` (append `?format=json` for structured JSON sections).
+
+### Connecting OpenBot via Public URL or Tunnel
+AI Studio preview URLs (`*.run.app` on `ais-dev-*`) sit behind a browser cookie wall that blocks headless agents before requests reach WJF. To connect OpenBot:
+- **Public deployment**: Host WJF on Cloud Run, Docker, or a VPS and set **Public Base URL** in **MCP Bridge**, OR
+- **Quick Tunnel**: Click **Start Cloudflared Tunnel** in **MCP Bridge** to generate an instant HTTPS `trycloudflare.com` endpoint pointing straight to `/api/v1/mcp`.
+
+---
+
+## Public API v1 Reference
+
+| Endpoint | Method(s) | Purpose |
+| --- | --- | --- |
+| `/api/v1/health` | `GET` | Health, configuration, database mode, and MCP status probe (`200`). |
+| `/api/v1/auth` | `POST`, `GET` | App-user signup, sign-in, and current user lookup. |
+| `/api/v1/db/[table]` | `GET`, `POST` | RLS-enforced table read and row insert. |
+| `/api/v1/storage/files/[bucket]/[...key]` | `GET`, `PUT`, `DELETE` | Bucket-scoped file download, upload, and delete. |
+| `/api/v1/fn/[slug]` | `POST` | Execute deployed edge function `(input, context)`. |
+| `/api/v1/gateway/[...path]` | `GET`, `POST`, `PUT`, `DELETE` | Dispatch custom gateway routes to functions, tables, or storage. |
+| `/api/v1/mcp` | `GET`, `POST`, `DELETE`, `OPTIONS` | Streamable HTTP, SSE, and batch JSON-RPC MCP server. |
+| `/api/v1/mcp/docs` | `GET` | Markdown or JSON documentation for agents and admins. |
+| `/api/install.sh` | `GET` | Parameterized installer/uninstaller shell script. |
+
+---
+
+## Verification & Testing
+
+Run the automated test suite:
+
+```bash
+npx tsx --test lib/wjf/wjf.test.ts
+```
+
+Run ESLint and a full production build check:
+
+```bash
+npm run lint
+npm run build
+```
+
+Validate installer shell syntax:
+
+```bash
+bash -n public/install.sh
+```
