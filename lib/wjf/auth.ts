@@ -29,11 +29,26 @@ export function extractBearerToken(req: NextRequest): string | null {
   return null;
 }
 
+function isAdminSessionActive(payload: SessionPayload | null): payload is SessionPayload {
+  if (!payload || payload.role !== 'wjf_admin') {
+    return false;
+  }
+  const state = getState();
+  const activeVersion = state.sessionVersion ?? 1;
+  if (typeof payload.sv === 'number' && payload.sv !== activeVersion) {
+    return false;
+  }
+  if (payload.jti && state.revokedSessionIds?.includes(payload.jti)) {
+    return false;
+  }
+  return true;
+}
+
 export function authenticateAdmin(req: NextRequest): SessionPayload | null {
   const bearer = extractBearerToken(req);
   if (bearer) {
     const payload = verifyToken(bearer);
-    return payload && payload.role === 'wjf_admin' ? payload : null;
+    return isAdminSessionActive(payload) ? payload : null;
   }
 
   const cookieToken = req.cookies.get('wjf_admin_session')?.value;
@@ -60,10 +75,7 @@ export function authenticateAdmin(req: NextRequest): SessionPayload | null {
   }
 
   const payload = verifyToken(cookieToken);
-  if (!payload || payload.role !== 'wjf_admin') {
-    return null;
-  }
-  return payload;
+  return isAdminSessionActive(payload) ? payload : null;
 }
 
 export function authenticateApiKey(

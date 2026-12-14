@@ -1,4 +1,4 @@
-# WJ_Fikiyubir (WJF) — `v0.10.0 BETA`
+# WJ_Fikiyubir (WJF) — `v0.11.0 BETA`
 
 Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Context Protocol (MCP) bridge, relational database + RLS + anti-injection engine, local object storage, sandboxed edge functions, API gateway, TOTP MFA, and verified backup/uninstall tooling.
 
@@ -6,17 +6,17 @@ Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Con
 
 ## Status Notice
 
-> **Indefinite Beta (`v0.10.0 BETA`)**: WJ_Fikiyubir is provided in **indefinite beta**. Code is untested in places, features may be incomplete or change without notice, and **security measures are implemented but have not been independently audited**. **Do not use this software for production workloads or real user data.**
+> **Indefinite Beta (`v0.11.0 BETA`)**: WJ_Fikiyubir is provided in **indefinite beta**. Code is untested in places, features may be incomplete or change without notice, and **security measures are implemented but have not been independently audited**. **Do not use this software for production workloads or real user data.**
 
 ---
 
 ## Core Capabilities
 
 - **Database Engine & RLS**: Zero-config single-node JSON snapshot store (atomic `fsync` writes + `.bak.json` recovery) for local prototyping, or optional external **PostgreSQL 16** via `DATABASE_URL` (provisioned automatically by `install.sh` / Docker Compose `--profile postgres`). Public Data API (`/api/v1/db/[table]`) uses structured JSON CRUD with Row-Level Security (`public`, `authenticated`, `owner_only`, `admin_only`) rather than raw SQL; Admin/MCP SQL runs through a quote-aware SQL lexer + allowlisted grammar (`SHOW TABLES`, `SELECT ... ORDER BY ... LIMIT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`, `DROP TABLE`).
-- **Auth, Tokens & MFA**: Scrypt password hashing, HMAC-SHA256 session cookies and scoped API keys (`public_anon`, `service_role`, `mcp_agent`), one-time onboarding key & deletion-seed confirmation gate, and RFC 6238 TOTP Multi-Factor Authentication.
+- **Auth, Tokens & MFA**: Scrypt password hashing, HMAC-SHA256 session cookies (`HttpOnly; Secure; SameSite=None; Partitioned` on HTTPS, `HttpOnly; SameSite=Lax` on local HTTP) with server-side `jti` / `sessionVersion` revocation, scoped API keys (`public_anon`, `service_role`, `mcp_agent`), one-time onboarding key & deletion-seed confirmation gate, and RFC 6238 TOTP Multi-Factor Authentication.
 - **Object Storage**: Bucket isolation with public/private read controls, multipart upload & static serving (`/api/v1/storage/files/[bucket]/[...key]`), path-traversal confinement, and sandboxed MCP deletion.
-- **Edge Functions & API Gateway**: Process-isolated async `(input, context)` JavaScript handlers executed in a fresh Node.js child process (`--permission` / `--experimental-permission`, empty `env`, 64 MB V8 heap limit, `fetch` removed, `SIGKILL` timeout) at `/api/v1/fn/[slug]`, plus configurable gateway routes (`/api/v1/gateway/[...path]`) and execution logs.
-- **MCP Bridge & OpenBot Compatibility**: Streamable HTTP (`2025-03-26` & `2024-11-05`), SSE streaming (`Accept: text/event-stream`), JSON-RPC batching, `resources/list` + `resources/read` (`wjf://docs/*`), `prompts/list` + `prompts/get` (`wjf_quickstart`), built-in `get_mcp_docs` & `/api/v1/mcp/docs`, Censored Mode redaction, 3-step `read_propose` challenge-response-commit handshake, `full_authority` immediate apply (with mandatory token auth lock), and one-click Cloudflared quick tunnels (`trycloudflare.com`).
+- **Edge Functions & API Gateway**: Process-isolated async `(input, context)` JavaScript handlers executed in a fresh Node.js child process (`--permission` / `--experimental-permission`, empty `env`, 64 MB V8 heap limit, outbound TCP/UDP/DNS/HTTP/WebSocket/fetch egress blocked, `SIGKILL` timeout) at `/api/v1/fn/[slug]`, plus configurable gateway routes (`/api/v1/gateway/[...path]`) and execution logs.
+- **MCP Bridge & OpenBot Compatibility**: Streamable HTTP (`2025-03-26` & `2024-11-05`), SSE streaming (`Accept: text/event-stream`), JSON-RPC batching, `resources/list` + `resources/read` (`wjf://docs/*`), `prompts/list` + `prompts/get` (`wjf_quickstart`), built-in `get_mcp_docs` & `/api/v1/mcp/docs`, Censored Mode redaction, 3-step `read_propose` challenge-response-commit handshake, `full_authority` immediate apply (with mandatory token auth lock), and one-click Cloudflared quick tunnels (`trycloudflare.com`) routed through an MCP-only local reverse proxy.
 - **Lifecycle, Retention & Uninstall**: Scheduled/manual retention cleanup policies, atomic `fsync` state snapshots (`wjf-state.bak.json`), `/api/v1/health` probe, browser + persistent server ZIP export (`WJF_BACKUP_DIR`), and seed-verified full instance wipe.
 
 ---
@@ -98,13 +98,13 @@ A running WJF instance also serves a configured copy of the script at `GET /api/
 
 ## Security Architecture
 
-- **Admin Passcode & Session Signing**: Passcodes use per-salt `crypto.scryptSync` + constant-time `crypto.timingSafeEqual`. Sessions and deletion tokens are HMAC-SHA256 signed with cookie flags `HttpOnly`, `SameSite=Lax`, and `Path=/`.
+- **Admin Passcode & Revocable Sessions**: Passcodes use per-salt `crypto.scryptSync` + constant-time `crypto.timingSafeEqual`. Sessions and deletion tokens are HMAC-SHA256 signed (`HttpOnly; Secure; SameSite=None; Partitioned` on HTTPS deployments; `HttpOnly; SameSite=Lax` on local `http://localhost`), carry unique `jti` + `sessionVersion` claims, and are revoked server-side on logout or `revoke_all`.
 - **Two-Factor Authentication (TOTP MFA)**: Enroll standard authenticator apps (`otpauth://` + manual secret) under **Security**. Login requires a valid 6-digit TOTP code whenever MFA is enabled.
 - **Sliding-Window Rate Limiting**: Built-in rate limiting on admin login, app user login/signup, MCP requests, and gateway invocations.
 - **Structured Data API, SQL Lexer & RLS**: Public `/api/v1/db/[table]` requests never accept raw SQL — they execute structured JSON CRUD with identifier allowlisting and table RLS enforcement. Admin/MCP SQL runs through a quote-aware lexer and allowlisted statement grammar (blocking comments, stacked queries, dollar-quoting, and `pg_*` / `lo_*` / `dblink` identifiers outside string literals), plus a 5s `statement_timeout` on external PostgreSQL.
-- **Process-Isolated Edge Functions**: Handlers run in an ephemeral Node.js child process with `--permission` / `--experimental-permission` (blocking filesystem reads/writes, `child_process`, and `worker_threads`), an empty `env` (`{}`), a 64 MB V8 heap cap, `globalThis.fetch` removed, and a `SIGKILL` timeout — not `node:vm`.
-- **SSRF & Storage Confinement**: Outbound webhooks reject loopback, link-local, and RFC1918 private IPs; object storage resolves paths inside `<dataDir>/storage/<bucket>/<key>` and blocks `..` escapes and wildcards.
-- **MCP Exposure Guardrails & Data Censored Mode**: Enabling `full_authority` or exposing `/api/v1/mcp` via a Public Base URL or Cloudflared tunnel locks bearer token authentication ON and logs security alerts. Keep `read_propose` enabled for untrusted or internet-exposed workflows, and enable Censored Mode to redact row text/URLs, emails, storage keys, analytics paths, and notification bodies while blocking `WHERE` / `SUBSTR` inference probes.
+- **Process-Isolated Edge Functions (No Egress)**: Handlers run in an ephemeral Node.js child process with `--permission` / `--experimental-permission` (blocking filesystem reads/writes, `child_process`, and `worker_threads`), an empty `env` (`{}`), a 64 MB V8 heap cap, outbound network egress disabled (`node:net`, `tls`, `dgram`, `dns`, `http`, `https`, `http2`, `fetch`, and `WebSocket` blocked), and a `SIGKILL` timeout — not `node:vm`.
+- **Installer Parameter Validation & SSRF Confinement**: `/api/install.sh` validates HTTPS `repo` URLs and safe `branch` names (`400` on invalid values) and `install.sh` passes `--` end-of-options delimiters to Git; outbound webhooks reject loopback, link-local, and RFC1918 private IPs; object storage resolves paths inside `<dataDir>/storage/<bucket>/<key>` and blocks `..` escapes and wildcards.
+- **MCP-Only Tunnel Proxy & Exposure Guardrails**: One-click Cloudflared quick tunnels route through a dedicated local HTTP proxy restricted exclusively to `/api/v1/mcp`, `/api/v1/mcp/docs`, and `/api/v1/health` (returning `403` for the Admin Console and all `/api/admin/*` routes). Enabling `full_authority`, Public Base URL, or the tunnel locks bearer token authentication ON and logs security alerts. Keep `read_propose` enabled for untrusted workflows, and enable Censored Mode to redact sensitive values while blocking `WHERE` / `SUBSTR` probes.
 - **8-Word Deletion Seed & Safe Uninstall**: Generated once at initial setup. Deleting the instance requires verifying the seed, choosing **Download Backup ZIP + Wipe** (saves ZIP locally and in `WJF_BACKUP_DIR`) or **Wipe Clean Immediately** (requires re-entering the seed), and accepting three explicit waivers.
 
 ---
@@ -133,7 +133,7 @@ External agents can inspect the contract programmatically at any time:
 ### Connecting OpenBot via Public URL or Tunnel
 AI Studio preview URLs (`*.run.app` on `ais-dev-*`) sit behind a browser cookie wall that blocks headless agents before requests reach WJF. To connect OpenBot:
 - **Public deployment**: Host WJF on Cloud Run, Docker, or a VPS and set **Public Base URL** in **MCP Bridge**, OR
-- **Quick Tunnel**: Click **Start Cloudflared Tunnel** in **MCP Bridge** to generate an instant HTTPS `trycloudflare.com` endpoint pointing straight to `/api/v1/mcp`.
+- **Quick Tunnel**: Click **Start Cloudflared Tunnel** in **MCP Bridge** to open a `trycloudflare.com` endpoint routed through a local MCP-only proxy (only `/api/v1/mcp`, `/api/v1/mcp/docs`, and `/api/v1/health` are reachable; `/` and `/api/admin/*` return `403`).
 
 ---
 
@@ -184,7 +184,7 @@ Security measures are implemented but have not been independently audited. If yo
 
 ## License
 
-WJ_Fikiyubir (`v0.10.0 BETA`) is licensed under the **Contribute-Back License (CBL-1.0)** — see [LICENSE](./LICENSE) for the complete terms.
+WJ_Fikiyubir (`v0.11.0 BETA`) is licensed under the **Contribute-Back License (CBL-1.0)** — see [LICENSE](./LICENSE) for the complete terms.
 
 - **Contribute Back**: If you modify or build upon this software and distribute it or make it available over a network, you must make your complete corresponding source code available under the same license.
 - **No Warranty (Indefinite Beta) & No Liability**: Provided in indefinite beta with no warranty of any kind. To the maximum extent permitted by applicable law, the copyright holders and contributors are not liable for any damages, data loss, security breaches, or other losses arising from use of the software. Users are solely responsible for securing deployments and backing up data.

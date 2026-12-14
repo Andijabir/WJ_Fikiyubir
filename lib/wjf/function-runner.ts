@@ -14,7 +14,55 @@ process.stdin.on('end', async () => {
     const code = String(parsed.code ?? '');
     const input = parsed.input;
     const context = parsed.context;
+
+    const blockEgress = () => {
+      throw new Error('Outbound network egress is disabled inside WJF Edge Functions');
+    };
     try { delete globalThis.fetch; } catch {}
+    try { delete globalThis.WebSocket; } catch {}
+    try { delete globalThis.EventSource; } catch {}
+    try { delete globalThis.XMLHttpRequest; } catch {}
+    try {
+      const netMod = require('node:net');
+      netMod.Socket.prototype.connect = blockEgress;
+      netMod.connect = blockEgress;
+      netMod.createConnection = blockEgress;
+    } catch {}
+    try {
+      const tlsMod = require('node:tls');
+      tlsMod.connect = blockEgress;
+    } catch {}
+    try {
+      const dgramMod = require('node:dgram');
+      dgramMod.Socket.prototype.send = blockEgress;
+      dgramMod.Socket.prototype.connect = blockEgress;
+    } catch {}
+    try {
+      const dnsMod = require('node:dns');
+      dnsMod.lookup = blockEgress;
+      if (dnsMod.promises) dnsMod.promises.lookup = blockEgress;
+    } catch {}
+    try {
+      const httpMod = require('node:http');
+      httpMod.request = blockEgress;
+      httpMod.get = blockEgress;
+    } catch {}
+    try {
+      const httpsMod = require('node:https');
+      httpsMod.request = blockEgress;
+      httpsMod.get = blockEgress;
+    } catch {}
+    try {
+      const http2Mod = require('node:http2');
+      http2Mod.connect = blockEgress;
+    } catch {}
+    try {
+      const moduleMod = require('node:module');
+      if (typeof moduleMod.syncBuiltinESMExports === 'function') {
+        moduleMod.syncBuiltinESMExports();
+      }
+    } catch {}
+
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     const fn = new AsyncFunction(
       'input',
@@ -27,11 +75,15 @@ process.stdin.on('end', async () => {
       'globalThis',
       'Buffer',
       'fetch',
+      'WebSocket',
+      'EventSource',
       code
     );
     const result = await fn(
       input,
       context,
+      undefined,
+      undefined,
       undefined,
       undefined,
       undefined,

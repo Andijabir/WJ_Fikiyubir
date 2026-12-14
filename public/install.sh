@@ -83,6 +83,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if ! [[ "$WJF_PORT" =~ ^[0-9]{1,5}$ ]] || [ "$WJF_PORT" -lt 1 ] || [ "$WJF_PORT" -gt 65535 ]; then
+  echo "Error: Invalid --port '$WJF_PORT'" >&2
+  exit 1
+fi
+if [ -n "$WJF_REPO_URL" ] && [[ "$WJF_REPO_URL" == -* ]]; then
+  echo "Error: Invalid repository URL '$WJF_REPO_URL'" >&2
+  exit 1
+fi
+if [[ "$WJF_BRANCH" == -* ]]; then
+  echo "Error: Invalid branch name '$WJF_BRANCH'" >&2
+  exit 1
+fi
+
 install_pkg_if_missing() {
   local bin_name="$1"
   local pkg_name="${2:-$1}"
@@ -175,11 +188,11 @@ mkdir -p "$WJF_DIR/data" "$WJF_DIR/postgres" "$WJF_DIR/backups" "$WJF_DIR/src"
 echo "[2/5] Preparing WJF source files in $WJF_DIR/src..."
 if [ "$WJF_REPO_EXPLICIT" = "true" ]; then
   if [ -d "$WJF_DIR/src/.git" ]; then
-    git -C "$WJF_DIR/src" fetch --depth 1 origin "$WJF_BRANCH"
+    git -C "$WJF_DIR/src" fetch --depth 1 -- origin "$WJF_BRANCH"
     git -C "$WJF_DIR/src" checkout -f FETCH_HEAD
   else
     rm -rf "$WJF_DIR/src"
-    git clone --depth 1 --branch "$WJF_BRANCH" "$WJF_REPO_URL" "$WJF_DIR/src"
+    git clone --depth 1 --branch "$WJF_BRANCH" -- "$WJF_REPO_URL" "$WJF_DIR/src"
   fi
 elif [ -f "$CALLER_DIR/Dockerfile" ] && [ -f "$CALLER_DIR/package.json" ]; then
   rm -rf "$WJF_DIR/src"
@@ -194,11 +207,11 @@ elif [ -f "$CALLER_DIR/Dockerfile" ] && [ -f "$CALLER_DIR/package.json" ]; then
 else
   WJF_REPO_URL="${WJF_REPO_URL:-$WJF_DEFAULT_REPO_URL}"
   if [ -d "$WJF_DIR/src/.git" ]; then
-    git -C "$WJF_DIR/src" fetch --depth 1 origin "$WJF_BRANCH"
+    git -C "$WJF_DIR/src" fetch --depth 1 -- origin "$WJF_BRANCH"
     git -C "$WJF_DIR/src" checkout -f FETCH_HEAD
   else
     rm -rf "$WJF_DIR/src"
-    git clone --depth 1 --branch "$WJF_BRANCH" "$WJF_REPO_URL" "$WJF_DIR/src"
+    git clone --depth 1 --branch "$WJF_BRANCH" -- "$WJF_REPO_URL" "$WJF_DIR/src"
   fi
 fi
 

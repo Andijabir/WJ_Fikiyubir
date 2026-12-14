@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
-import { extractBearerToken } from './auth';
+import { authenticateAdmin, extractBearerToken } from './auth';
 import {
   formatSseEvent,
   isAiStudioPreviewOrigin,
@@ -19,6 +20,7 @@ import { GET as mcpDocsGet } from '../../app/api/v1/mcp/docs/route';
 import { GET as healthGet } from '../../app/api/v1/health/route';
 import { GET as installShGet } from '../../app/api/install.sh/route';
 import { POST as adminMcpPost } from '../../app/api/admin/mcp/route';
+import { POST as adminSessionPost } from '../../app/api/admin/session/route';
 import { buildWjfMcpDocsMarkdown, WJF_MCP_INITIALIZE_INSTRUCTIONS } from './mcp-docs';
 import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME, WJF_LICENSE_TEXT } from './license';
 import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION, WJF_VERSION_LABEL } from './version';
@@ -27,7 +29,9 @@ import { runEdgeFunction } from './function-runner';
 import {
   extractTryCloudflareUrl,
   formatCloudflaredError,
+  isTunnelAllowedPath,
   resolveCloudflaredArtifact,
+  startMcpOnlyTunnelProxy,
 } from './tunnel';
 import {
   generateApiKey,
@@ -843,12 +847,12 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.status, 'healthy');
-    assert.equal(healthJson.version, '0.10.0');
+    assert.equal(healthJson.version, '0.11.0');
     assert.equal(healthJson.stage, 'BETA');
 
-    assert.equal(WJF_STUDIO_VERSION, '0.10.0');
+    assert.equal(WJF_STUDIO_VERSION, '0.11.0');
     assert.equal(WJF_RELEASE_STAGE, 'BETA');
-    assert.equal(WJF_VERSION_LABEL, 'v0.10.0 BETA');
+    assert.equal(WJF_VERSION_LABEL, 'v0.11.0 BETA');
     assert.equal(WJF_LICENSE_NAME, 'Contribute-Back License (CBL-1.0)');
     const normalizedLicense = WJF_LICENSE_TEXT.replace(/\s+/g, ' ');
     assert.ok(normalizedLicense.includes('TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW'));
@@ -861,7 +865,7 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     assert.ok(licenseDisk.includes('Contribute-Back License (CBL-1.0)'));
     assert.ok(securityDisk.includes(WJF_AUDIT_NOTICE));
     assert.ok(securityDisk.includes('72 hours'));
-    assert.ok(readmeDisk.includes('v0.10.0 BETA'));
+    assert.ok(readmeDisk.includes('v0.11.0 BETA'));
     assert.ok(readmeDisk.toLowerCase().includes('indefinite beta'));
     assert.ok(readmeDisk.toLowerCase().includes(WJF_AUDIT_NOTICE.toLowerCase()));
 
@@ -1040,5 +1044,202 @@ test('quote-aware SQL lexer, subprocess --permission edge isolation, gitignore h
     else delete process.env.WJF_DATA_DIR;
     if (prevSecret !== undefined) process.env.GEMINI_API_KEY = prevSecret;
     else delete process.env.GEMINI_API_KEY;
+  }
+});
+
+test('edge egress blocking, install.sh validation, MCP-only tunnel proxy, and HMAC session revocation hold cleanly', async () => {
+  const prevDir = process.env.WJF_DATA_DIR;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wjf-sec-round2-'));
+  process.env.WJF_DATA_DIR = tmpDir;
+  resetInMemoryState();
+
+  let upstreamServer: http.Server | null = null;
+  let tunnelProxyServer: http.Server | null = null;
+
+  try {
+    // 1. Edge function outbound network egress blocking (dynamic import + WebSocket)
+    const state = getState();
+    state.functions.push({
+      id: 'fn_egress_test',
+      slug: 'egress-probe',
+      name: 'Egress Probe',
+      description: 'Verifies network egress isolation',
+      code: `
+        let httpBlocked = false;
+        let netBlocked = false;
+        try {
+          const h = await import('node:http');
+          h.get('http://127.0.0.1:3000');
+        } catch (err) {
+          httpBlocked = String(err && err.message).includes('Outbound network egress is disabled');
+        }
+        try {
+          const n = await import('node:net');
+          n.connect(3000, '127.0.0.1');
+        } catch (err) {
+          netBlocked = String(err && err.message).includes('Outbound network egress is disabled');
+        }
+        return {
+          httpBlocked,
+          netBlocked,
+          hasWebSocket: typeof WebSocket,
+        };
+      `,
+      enabled: true,
+      timeoutMs: 2500,
+      updatedAt: new Date().toISOString(),
+      invocations: 0,
+      lastRunAt: null,
+    });
+    saveState(state);
+
+    const egressRes = await runEdgeFunction('egress-probe', {});
+    assert.equal(egressRes.status, 200);
+    const egressOut = egressRes.result as {
+      httpBlocked: boolean;
+      netBlocked: boolean;
+      hasWebSocket: string;
+    };
+    assert.equal(egressOut.httpBlocked, true);
+    assert.equal(egressOut.netBlocked, true);
+    assert.equal(egressOut.hasWebSocket, 'undefined');
+
+    // 2. /api/install.sh parameter injection validation
+    const badRepoRes = await installShGet(
+      new NextRequest('http://localhost:3000/api/install.sh?repo=-oProxyCommand=evil')
+    );
+    assert.equal(badRepoRes.status, 400);
+
+    const badExtRepoRes = await installShGet(
+      new NextRequest('http://localhost:3000/api/install.sh?repo=ext::sh%20-c%20id')
+    );
+    assert.equal(badExtRepoRes.status, 400);
+
+    const badBranchRes = await installShGet(
+      new NextRequest('http://localhost:3000/api/install.sh?branch=--upload-pack=x')
+    );
+    assert.equal(badBranchRes.status, 400);
+
+    const badTraversalBranch = await installShGet(
+      new NextRequest('http://localhost:3000/api/install.sh?branch=../evil')
+    );
+    assert.equal(badTraversalBranch.status, 400);
+
+    const badUninstallRes = await installShGet(
+      new NextRequest('http://localhost:3000/api/install.sh?uninstall=true')
+    );
+    assert.equal(badUninstallRes.status, 400);
+
+    const validInstallRes = await installShGet(
+      new NextRequest(
+        'http://localhost:3000/api/install.sh?repo=https://github.com/Andijabir/WJ_Fikiyubir.git&branch=release-v0.11'
+      )
+    );
+    assert.equal(validInstallRes.status, 200);
+    const validScript = await validInstallRes.text();
+    assert.ok(validScript.includes('git clone --depth 1 --branch "$WJF_BRANCH" -- "$WJF_REPO_URL"'));
+
+    // 3. MCP-only Cloudflared reverse proxy blocks Admin Console and non-MCP routes
+    assert.equal(isTunnelAllowedPath('/api/v1/mcp'), true);
+    assert.equal(isTunnelAllowedPath('/api/v1/mcp/docs'), true);
+    assert.equal(isTunnelAllowedPath('/api/v1/health'), true);
+    assert.equal(isTunnelAllowedPath('/'), false);
+    assert.equal(isTunnelAllowedPath('/api/admin/session'), false);
+    assert.equal(isTunnelAllowedPath('/api/v1/mcp/../admin/session'), false);
+
+    upstreamServer = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, path: req.url }));
+    });
+    await new Promise<void>((resolve) => upstreamServer!.listen(0, '127.0.0.1', () => resolve()));
+    const upstreamAddr = upstreamServer.address();
+    assert.ok(upstreamAddr && typeof upstreamAddr !== 'string');
+
+    const proxyInfo = await startMcpOnlyTunnelProxy(upstreamAddr.port);
+    tunnelProxyServer = proxyInfo.server;
+
+    const blockedRoot = await fetch(`http://127.0.0.1:${proxyInfo.port}/`);
+    assert.equal(blockedRoot.status, 403);
+    const blockedAdmin = await fetch(`http://127.0.0.1:${proxyInfo.port}/api/admin/session`);
+    assert.equal(blockedAdmin.status, 403);
+    const allowedMcp = await fetch(`http://127.0.0.1:${proxyInfo.port}/api/v1/mcp`);
+    assert.equal(allowedMcp.status, 200);
+    const allowedHealth = await fetch(`http://127.0.0.1:${proxyInfo.port}/api/v1/health`);
+    assert.equal(allowedHealth.status, 200);
+
+    // 4. Server-side HMAC session revocation (logout jti + revoke_all sessionVersion)
+    const tokenA = signToken(
+      { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin', sv: state.sessionVersion ?? 1 },
+      3600
+    );
+    const tokenB = signToken(
+      { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin', sv: state.sessionVersion ?? 1 },
+      3600
+    );
+
+    assert.ok(
+      authenticateAdmin(
+        new NextRequest('http://localhost:3000/api/admin/mcp', {
+          headers: { authorization: `Bearer ${tokenA}` },
+        })
+      )
+    );
+
+    const logoutRes = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({ action: 'logout' }),
+      })
+    );
+    assert.equal(logoutRes.status, 200);
+
+    // Token A is immediately revoked server-side, while Token B still works
+    assert.equal(
+      authenticateAdmin(
+        new NextRequest('http://localhost:3000/api/admin/mcp', {
+          headers: { authorization: `Bearer ${tokenA}` },
+        })
+      ),
+      null
+    );
+    assert.ok(
+      authenticateAdmin(
+        new NextRequest('http://localhost:3000/api/admin/mcp', {
+          headers: { authorization: `Bearer ${tokenB}` },
+        })
+      )
+    );
+
+    // Global revoke_all bumps sessionVersion and invalidates Token B immediately
+    const revokeAllRes = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${tokenB}`,
+        },
+        body: JSON.stringify({ action: 'revoke_all' }),
+      })
+    );
+    assert.equal(revokeAllRes.status, 200);
+    assert.equal(
+      authenticateAdmin(
+        new NextRequest('http://localhost:3000/api/admin/mcp', {
+          headers: { authorization: `Bearer ${tokenB}` },
+        })
+      ),
+      null
+    );
+  } finally {
+    if (tunnelProxyServer) tunnelProxyServer.close();
+    if (upstreamServer) upstreamServer.close();
+    resetInMemoryState();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
+    else delete process.env.WJF_DATA_DIR;
   }
 });

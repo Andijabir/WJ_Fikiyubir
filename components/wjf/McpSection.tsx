@@ -1000,7 +1000,7 @@ export default function McpSection({
                   Cloudflared Public Tunnel (OpenBot)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Launches <span className="font-mono">cloudflared</span> on the server and automatically sets your MCP Public Base URL.
+                  Launches <span className="font-mono">cloudflared</span> behind a local MCP-only proxy (<span className="font-mono">/api/v1/mcp</span>, <span className="font-mono">/api/v1/mcp/docs</span>, and <span className="font-mono">/api/v1/health</span> only — Admin Console and <span className="font-mono">/api/admin/*</span> return <span className="font-mono">403</span>).
                 </p>
               </div>
               <span

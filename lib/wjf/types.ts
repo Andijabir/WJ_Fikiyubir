@@ -250,6 +250,8 @@ export interface TerminalSession {
 
 export interface WjfState {
   version: number;
+  sessionVersion?: number;
+  revokedSessionIds?: string[];
   instanceName: string;
   postgresUrlConfigured: boolean;
   admin: AdminAccount | null;

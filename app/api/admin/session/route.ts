@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticateAdmin, hasAdminConfigured } from '@/lib/wjf/auth';
+import { authenticateAdmin, extractBearerToken, hasAdminConfigured } from '@/lib/wjf/auth';
 import {
   generateApiKey,
   hashPassword,
   signToken,
   verifyPassword,
+  verifyToken,
 } from '@/lib/wjf/crypto';
 import { checkRateLimit, clearRateLimit, getClientIp, peekRateLimit } from '@/lib/wjf/rate-limit';
 import { addNotification, getState, saveState } from '@/lib/wjf/store';
@@ -55,7 +56,12 @@ export async function GET(req: NextRequest) {
   let token: string | null = null;
   if (session) {
     token = signToken(
-      { sub: session.sub, email: session.email, role: 'wjf_admin' },
+      {
+        sub: session.sub,
+        email: session.email,
+        role: 'wjf_admin',
+        sv: state.sessionVersion ?? 1,
+      },
       60 * 60 * 24
     );
   }
@@ -79,7 +85,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   let body: {
-    action?: 'setup' | 'login' | 'logout';
+    action?: 'setup' | 'login' | 'logout' | 'revoke_all';
     email?: string;
     username?: string;
     password?: string;
@@ -95,7 +101,42 @@ export async function POST(req: NextRequest) {
   const action = body.action ?? 'login';
 
   if (action === 'logout') {
+    const rawBearer = extractBearerToken(req);
+    const rawCookie = req.cookies.get('wjf_admin_session')?.value;
+    const state = getState();
+    let revokedAny = false;
+    for (const candidate of [rawBearer, rawCookie]) {
+      if (!candidate) continue;
+      const verified = verifyToken(candidate);
+      if (verified?.role === 'wjf_admin' && verified.jti) {
+        state.revokedSessionIds = state.revokedSessionIds ?? [];
+        if (!state.revokedSessionIds.includes(verified.jti)) {
+          state.revokedSessionIds.push(verified.jti);
+          if (state.revokedSessionIds.length > 100) {
+            state.revokedSessionIds = state.revokedSessionIds.slice(-100);
+          }
+          revokedAny = true;
+        }
+      }
+    }
+    if (revokedAny) {
+      saveState(state);
+    }
     const res = NextResponse.json({ ok: true });
+    clearSessionCookie(res, req);
+    return res;
+  }
+
+  if (action === 'revoke_all') {
+    const admin = authenticateAdmin(req);
+    if (!admin) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    const state = getState();
+    state.sessionVersion = (state.sessionVersion ?? 1) + 1;
+    state.revokedSessionIds = [];
+    saveState(state);
+    const res = NextResponse.json({ ok: true, sessionVersion: state.sessionVersion });
     clearSessionCookie(res, req);
     return res;
   }
@@ -180,7 +221,7 @@ export async function POST(req: NextRequest) {
     });
 
     const token = signToken(
-      { sub: 'wjf_admin', email, role: 'wjf_admin' },
+      { sub: 'wjf_admin', email, role: 'wjf_admin', sv: state.sessionVersion ?? 1 },
       60 * 60 * 24
     );
 
@@ -231,7 +272,7 @@ export async function POST(req: NextRequest) {
     clearRateLimit(failBucketKey);
     const adminEmail = emailInput || state.admin?.email || 'admin@wjf.local';
     const token = signToken(
-      { sub: 'wjf_admin', email: adminEmail, role: 'wjf_admin' },
+      { sub: 'wjf_admin', email: adminEmail, role: 'wjf_admin', sv: state.sessionVersion ?? 1 },
       60 * 60 * 24
     );
     const res = NextResponse.json({
@@ -276,7 +317,7 @@ export async function POST(req: NextRequest) {
   saveState(state);
 
   const token = signToken(
-    { sub: 'wjf_admin', email: state.admin.email, role: 'wjf_admin' },
+    { sub: 'wjf_admin', email: state.admin.email, role: 'wjf_admin', sv: state.sessionVersion ?? 1 },
     60 * 60 * 24
   );
 

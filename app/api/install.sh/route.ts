@@ -2,7 +2,50 @@ import { NextRequest, NextResponse } from 'next/server';
 import fs from 'node:fs';
 import path from 'node:path';
 
+function isValidHttpsRepoUrl(value: string): boolean {
+  if (!/^https:\/\/[a-zA-Z0-9.-]+(\/[a-zA-Z0-9._-]+)+(\.git)?$/.test(value)) {
+    return false;
+  }
+  return !value.includes('..') && value.length <= 240;
+}
+
+function isValidBranchName(value: string): boolean {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,79}$/.test(value)) {
+    return false;
+  }
+  return (
+    !value.includes('..') &&
+    !value.includes('//') &&
+    !value.endsWith('/') &&
+    !value.endsWith('.lock')
+  );
+}
+
 export async function GET(req: NextRequest) {
+  const repoParam = req.nextUrl.searchParams.get('repo')?.trim();
+  if (repoParam !== undefined && (!repoParam || !isValidHttpsRepoUrl(repoParam))) {
+    return NextResponse.json(
+      { error: 'Invalid repo parameter: must be a valid https:// repository URL' },
+      { status: 400 }
+    );
+  }
+
+  const branchParam = req.nextUrl.searchParams.get('branch')?.trim();
+  if (branchParam !== undefined && (!branchParam || !isValidBranchName(branchParam))) {
+    return NextResponse.json(
+      { error: 'Invalid branch parameter' },
+      { status: 400 }
+    );
+  }
+
+  const uninstallParam = req.nextUrl.searchParams.get('uninstall');
+  if (uninstallParam !== null && uninstallParam !== '1' && uninstallParam !== '0') {
+    return NextResponse.json(
+      { error: 'Invalid uninstall parameter: expected 1 or 0' },
+      { status: 400 }
+    );
+  }
+
   const scriptPath = path.join(process.cwd(), 'public', 'install.sh');
   let content = '';
   if (fs.existsSync(scriptPath)) {
@@ -12,20 +55,26 @@ export async function GET(req: NextRequest) {
   }
 
   const origin = req.nextUrl.origin;
-  let rendered = content.replaceAll('https://your-host/api/install.sh', `${origin}/api/install.sh`);
+  let rendered = /^https?:\/\/[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(origin)
+    ? content.replaceAll('https://your-host/api/install.sh', `${origin}/api/install.sh`)
+    : content;
 
-  const repoParam = req.nextUrl.searchParams.get('repo')?.trim();
-  if (repoParam && /^[a-zA-Z0-9._:/@-]{4,240}$/.test(repoParam)) {
-    rendered = rendered.replace('WJF_REPO_URL="${WJF_REPO_URL:-}"', `WJF_REPO_URL="${'${WJF_REPO_URL:-'}${repoParam}}"`);
+  if (repoParam) {
+    rendered = rendered.replace(
+      'WJF_REPO_URL="${WJF_REPO_URL:-}"',
+      () => `WJF_REPO_URL="\${WJF_REPO_URL:-${repoParam}}"`
+    );
   }
 
-  const branchParam = req.nextUrl.searchParams.get('branch')?.trim();
-  if (branchParam && /^[a-zA-Z0-9._/-]{1,80}$/.test(branchParam)) {
-    rendered = rendered.replace('WJF_BRANCH="${WJF_BRANCH:-main}"', `WJF_BRANCH="${'${WJF_BRANCH:-'}${branchParam}}"`);
+  if (branchParam) {
+    rendered = rendered.replace(
+      'WJF_BRANCH="${WJF_BRANCH:-main}"',
+      () => `WJF_BRANCH="\${WJF_BRANCH:-${branchParam}}"`
+    );
   }
 
-  if (req.nextUrl.searchParams.get('uninstall') === '1') {
-    rendered = rendered.replace('ACTION="install"', 'ACTION="uninstall"');
+  if (uninstallParam === '1') {
+    rendered = rendered.replace('ACTION="install"', () => 'ACTION="uninstall"');
   }
 
   return new NextResponse(rendered, {

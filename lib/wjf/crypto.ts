@@ -83,6 +83,8 @@ export interface SessionPayload {
   email: string;
   role: 'wjf_admin' | 'app_user';
   exp: number;
+  jti?: string;
+  sv?: number;
 }
 
 export function signToken(
@@ -91,6 +93,7 @@ export function signToken(
 ): string {
   const fullPayload: SessionPayload = {
     ...payload,
+    jti: payload.jti ?? crypto.randomBytes(12).toString('hex'),
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');

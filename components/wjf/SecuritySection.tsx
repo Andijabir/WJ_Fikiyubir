@@ -495,9 +495,9 @@ export default function SecuritySection({
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div className="border border-slate-200 rounded-md p-3">
-            <div className="font-semibold text-slate-900">Sliding-Window Rate Limiting</div>
+            <div className="font-semibold text-slate-900">Revocable Sessions &amp; Rate Limiting</div>
             <div className="text-slate-500 mt-1">
-              Active on Admin Session (20/5m), Public Auth (20/m), Data API (120/m), Uploads (60/m), MCP (120/m), and per-route Gateway limits.
+              HMAC admin cookies enforce <span className="font-mono">HttpOnly</span> + <span className="font-mono">Secure</span> on HTTPS and server-side <span className="font-mono">jti</span>/<span className="font-mono">sessionVersion</span> revocation, plus sliding-window rate limits across Admin, Auth, Data, Uploads, and MCP.
             </div>
           </div>
           <div className="border border-slate-200 rounded-md p-3">
@@ -513,9 +513,9 @@ export default function SecuritySection({
             </div>
           </div>
           <div className="border border-slate-200 rounded-md p-3">
-            <div className="font-semibold text-slate-900">Subprocess Edge Isolation &amp; Upload Hardening</div>
+            <div className="font-semibold text-slate-900">Subprocess Edge Isolation &amp; Egress Lock</div>
             <div className="text-slate-500 mt-1">
-              Edge functions run in ephemeral <span className="font-mono">--permission</span> child processes (empty env, 64 MB heap, <span className="font-mono">SIGKILL</span> timeout); uploads strip SVG scripts and enforce <span className="font-mono">nosniff</span> + sandbox CSP headers.
+              Edge functions run in ephemeral <span className="font-mono">--permission</span> child processes (empty env, 64 MB heap, outbound TCP/HTTP/WebSocket/<span className="font-mono">fetch</span> egress blocked, <span className="font-mono">SIGKILL</span> timeout); uploads strip SVG scripts and enforce <span className="font-mono">nosniff</span> + sandbox CSP headers.
             </div>
           </div>
         </div>

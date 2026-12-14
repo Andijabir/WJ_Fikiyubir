@@ -59,6 +59,8 @@ function buildInitialState(): WjfState {
 
   return {
     version: 1,
+    sessionVersion: 1,
+    revokedSessionIds: [],
     instanceName: 'WJ_Fikiyubir',
     postgresUrlConfigured: Boolean(process.env.DATABASE_URL?.trim()),
     admin: null,
@@ -391,6 +393,12 @@ function parseAndMigrateState(raw: string): WjfState {
   }
   if (!Array.isArray(parsed.mcpProposals)) {
     parsed.mcpProposals = [];
+  }
+  if (typeof parsed.sessionVersion !== 'number' || parsed.sessionVersion < 1) {
+    parsed.sessionVersion = 1;
+  }
+  if (!Array.isArray(parsed.revokedSessionIds)) {
+    parsed.revokedSessionIds = [];
   }
   return parsed;
 }

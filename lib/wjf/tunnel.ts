@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { getDataDir } from './store';
 import type { TunnelStatus } from './types';
@@ -11,6 +12,7 @@ interface TunnelRuntime {
   error: string | null;
   binarySource: TunnelStatus['binarySource'];
   process: ChildProcess | null;
+  proxyServer: http.Server | null;
 }
 
 const globalForTunnel = globalThis as unknown as {
@@ -26,9 +28,95 @@ function getRuntime(): TunnelRuntime {
       error: null,
       binarySource: null,
       process: null,
+      proxyServer: null,
     };
   }
   return globalForTunnel.__wjfTunnelRuntime;
+}
+
+const ALLOWED_TUNNEL_PATHS = new Set(['/api/v1/mcp', '/api/v1/mcp/docs', '/api/v1/health']);
+
+export function isTunnelAllowedPath(rawPathname: string): boolean {
+  let decoded = rawPathname;
+  try {
+    decoded = decodeURIComponent(rawPathname);
+  } catch {
+    return false;
+  }
+  const normalized = path.posix.normalize(decoded).replace(/\/+$/, '') || '/';
+  return ALLOWED_TUNNEL_PATHS.has(normalized);
+}
+
+export async function startMcpOnlyTunnelProxy(appPort: number): Promise<{
+  server: http.Server;
+  port: number;
+}> {
+  const server = http.createServer((req, res) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(req.url || '/', 'http://127.0.0.1');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ error: 'Malformed tunnel request URL' }));
+      return;
+    }
+
+    if (!isTunnelAllowedPath(parsed.pathname)) {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(
+        JSON.stringify({
+          error:
+            'Tunnel restricted: only /api/v1/mcp, /api/v1/mcp/docs, and /api/v1/health are exposed. Admin Console and other endpoints are blocked.',
+        })
+      );
+      return;
+    }
+
+    const forwardHeaders: http.OutgoingHttpHeaders = {
+      ...req.headers,
+      host: `127.0.0.1:${appPort}`,
+    };
+
+    const proxyReq = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: appPort,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: req.method,
+        headers: forwardHeaders,
+      },
+      (proxyRes) => {
+        res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+        proxyRes.pipe(res);
+      }
+    );
+
+    proxyReq.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ error: 'Upstream WJF MCP server unavailable' }));
+      } else {
+        res.end();
+      }
+    });
+
+    req.pipe(proxyReq);
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.removeListener('error', reject);
+      resolve();
+    });
+  });
+
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    server.close();
+    throw new Error('Failed to bind local MCP-only tunnel proxy');
+  }
+  return { server, port: addr.port };
 }
 
 export function getTunnelStatus(): TunnelStatus {
@@ -149,7 +237,15 @@ export function stopCloudflaredTunnelSync(): TunnelStatus {
       // Ignore already-exited process
     }
   }
+  if (rt.proxyServer) {
+    try {
+      rt.proxyServer.close();
+    } catch {
+      // Ignore already-closed proxy
+    }
+  }
   rt.process = null;
+  rt.proxyServer = null;
   rt.status = 'stopped';
   rt.url = null;
   rt.startedAt = null;
@@ -170,12 +266,16 @@ export async function startCloudflaredTunnel(
   rt.error = null;
 
   let bin: { path: string; source: 'system' | 'managed' };
+  let proxy: { server: http.Server; port: number };
   try {
     bin = await ensureCloudflaredBinary();
     rt.binarySource = bin.source;
+    proxy = await startMcpOnlyTunnelProxy(targetPort);
+    rt.proxyServer = proxy.server;
   } catch (err) {
+    stopCloudflaredTunnelSync();
     rt.status = 'error';
-    rt.error = err instanceof Error ? err.message : 'Unable to prepare cloudflared binary';
+    rt.error = err instanceof Error ? err.message : 'Unable to prepare cloudflared tunnel';
     return getTunnelStatus();
   }
 
@@ -185,7 +285,7 @@ export async function startCloudflaredTunnel(
     '--protocol',
     'http2',
     '--url',
-    `http://127.0.0.1:${targetPort}`,
+    `http://127.0.0.1:${proxy.port}`,
   ];
 
   return new Promise<TunnelStatus>((resolve) => {
@@ -221,16 +321,22 @@ export async function startCloudflaredTunnel(
     child.stderr?.on('data', onChunk);
 
     child.on('error', (err) => {
+      stopCloudflaredTunnelSync();
       rt.status = 'error';
-      rt.url = null;
-      rt.startedAt = null;
-      rt.process = null;
       rt.error = err.message;
       finish(getTunnelStatus());
     });
 
     child.on('exit', () => {
       const wasRunning = rt.status === 'running';
+      if (rt.proxyServer) {
+        try {
+          rt.proxyServer.close();
+        } catch {
+          // Ignore close error
+        }
+        rt.proxyServer = null;
+      }
       rt.process = null;
       if (!settled) {
         rt.status = 'error';
