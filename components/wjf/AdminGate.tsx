@@ -21,7 +21,6 @@ interface AdminGateProps {
 
 export default function AdminGate({
   configured,
-  origin,
   externalError,
   serverBackupNotice,
   onClearError,
@@ -40,7 +39,8 @@ export default function AdminGate({
   const [error, setError] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
-  const installCommand = `WJF_REPO_URL="https://github.com/YOUR_ORG/wj_fikiyubir.git" curl -fsSL ${origin || 'https://your-domain.com'}/api/install.sh | bash`;
+  const installCommand =
+    'curl -fsSL https://raw.githubusercontent.com/Andijabir/WJ_Fikiyubir/main/public/install.sh | sudo bash';
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

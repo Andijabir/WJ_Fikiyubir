@@ -17,14 +17,14 @@
       "role": "user",
       "status": "active",
       "passwordHash": "",
-      "createdAt": "2026-12-12T12:28:45.254Z",
-      "lastSignInAt": "2026-12-14T10:58:45.254Z"
+      "createdAt": "2026-12-12T12:41:19.841Z",
+      "lastSignInAt": "2026-12-14T11:11:19.841Z"
     }
   ],
   "tables": [
     {
       "name": "posts",
-      "createdAt": "2026-12-11T12:28:45.254Z",
+      "createdAt": "2026-12-11T12:41:19.841Z",
       "columns": [
         {
           "name": "id",
@@ -59,14 +59,14 @@
           "title": "Self-Hosted BaaS Quickstart",
           "image_url": "/api/v1/storage/files/public-assets/wjf-sample-banner.svg",
           "published": true,
-          "created_at": "2026-12-14T00:28:45.254Z"
+          "created_at": "2026-12-14T00:41:19.841Z"
         },
         {
           "id": "22222222-2222-4222-8222-222222222222",
           "title": "Zero Vendor Lock-In Export Guide",
           "image_url": "/api/v1/storage/files/public-assets/wjf-sample-banner.svg",
           "published": true,
-          "created_at": "2026-12-14T06:28:45.254Z"
+          "created_at": "2026-12-14T06:41:19.841Z"
         }
       ],
       "rls": {
@@ -78,7 +78,7 @@
     },
     {
       "name": "subscribers",
-      "createdAt": "2026-12-13T12:28:45.254Z",
+      "createdAt": "2026-12-13T12:41:19.841Z",
       "columns": [
         {
           "name": "id",
@@ -107,7 +107,7 @@
           "id": "33333333-3333-4333-8333-333333333333",
           "email": "ops@selfhosted.local",
           "plan": "self-hosted",
-          "created_at": "2026-12-14T08:28:45.254Z"
+          "created_at": "2026-12-14T08:41:19.841Z"
         }
       ],
       "rls": {
@@ -122,12 +122,12 @@
     {
       "name": "public-assets",
       "publicRead": true,
-      "createdAt": "2026-12-11T12:28:45.254Z"
+      "createdAt": "2026-12-11T12:41:19.841Z"
     },
     {
       "name": "private-backups",
       "publicRead": false,
-      "createdAt": "2026-12-12T12:28:45.254Z"
+      "createdAt": "2026-12-12T12:41:19.841Z"
     }
   ],
   "objects": [
@@ -137,7 +137,7 @@
       "key": "wjf-sample-banner.svg",
       "mimeType": "image/svg+xml",
       "sizeBytes": 755,
-      "uploadedAt": "2026-12-14T00:28:45.254Z",
+      "uploadedAt": "2026-12-14T00:41:19.841Z",
       "temporary": false
     }
   ],
@@ -150,9 +150,9 @@
       "code": "// Receives (input, context) -> return JSON-serializable object\nconst tableCount = context.tables.length;\nreturn {\n  ok: true,\n  greeting: \"Hello from WJ_Fikiyubir\",\n  received: input,\n  tableCount,\n  timestamp: new Date().toISOString(),\n};",
       "enabled": true,
       "timeoutMs": 1500,
-      "updatedAt": "2026-12-13T12:28:45.254Z",
+      "updatedAt": "2026-12-13T12:41:19.841Z",
       "invocations": 4,
-      "lastRunAt": "2026-12-14T11:43:45.254Z"
+      "lastRunAt": "2026-12-14T11:56:19.841Z"
     }
   ],
   "functionLogs": [
@@ -162,7 +162,7 @@
       "status": 200,
       "durationMs": 3,
       "output": "{\"ok\":true,\"greeting\":\"Hello from WJ_Fikiyubir\"}",
-      "createdAt": "2026-12-14T11:43:45.254Z"
+      "createdAt": "2026-12-14T11:56:19.841Z"
     }
   ],
   "gatewayRoutes": [
@@ -175,7 +175,7 @@
       "requireApiKey": false,
       "rateLimitPerMin": 120,
       "enabled": true,
-      "createdAt": "2026-12-13T12:28:45.254Z"
+      "createdAt": "2026-12-13T12:41:19.841Z"
     },
     {
       "id": "gw_seed_02",
@@ -186,7 +186,7 @@
       "requireApiKey": true,
       "rateLimitPerMin": 60,
       "enabled": true,
-      "createdAt": "2026-12-13T18:28:45.254Z"
+      "createdAt": "2026-12-13T18:41:19.841Z"
     }
   ],
   "analytics": [
@@ -197,7 +197,7 @@
       "status": 200,
       "latencyMs": 4,
       "source": "storage",
-      "createdAt": "2026-12-14T07:28:45.254Z"
+      "createdAt": "2026-12-14T07:41:19.841Z"
     },
     {
       "id": "an_02",
@@ -206,7 +206,7 @@
       "status": 200,
       "latencyMs": 7,
       "source": "public_api",
-      "createdAt": "2026-12-14T09:28:45.254Z"
+      "createdAt": "2026-12-14T09:41:19.841Z"
     },
     {
       "id": "an_03",
@@ -215,7 +215,7 @@
       "status": 200,
       "latencyMs": 5,
       "source": "function",
-      "createdAt": "2026-12-14T11:43:45.254Z"
+      "createdAt": "2026-12-14T11:56:19.841Z"
     }
   ],
   "apiTokens": [],
@@ -247,7 +247,7 @@
       "title": "WJF Engine Initialized",
       "message": "Self-hosted storage, API gateway, MCP bridge, and retention runner are online.",
       "read": false,
-      "createdAt": "2026-12-14T10:28:45.254Z"
+      "createdAt": "2026-12-14T10:41:19.841Z"
     }
   ],
   "webhooks": [],
@@ -298,14 +298,14 @@
       "id": "term_main",
       "name": "wjf-shell-1",
       "cwd": "/srv/wjf",
-      "createdAt": "2026-12-14T11:28:45.254Z",
+      "createdAt": "2026-12-14T11:41:19.841Z",
       "history": [
         {
           "id": "cmd_init",
           "command": "wjf status",
           "output": "WJ_Fikiyubir Engine: ONLINE\nStorage Dir: .wjf-data/storage\nType \"help\" to list available WJF CLI commands.",
           "exitCode": 0,
-          "timestamp": "2026-12-14T11:28:45.254Z"
+          "timestamp": "2026-12-14T11:41:19.841Z"
         }
       ]
     }

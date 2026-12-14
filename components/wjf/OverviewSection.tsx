@@ -22,7 +22,8 @@ export default function OverviewSection({
 
   const baseUrl = origin || 'http://localhost:3000';
   const apiKeyDisplay = 'YOUR_WJF_API_KEY';
-  const installCmd = `curl -fsSL ${baseUrl}/api/install.sh | bash`;
+  const installCmd =
+    'curl -fsSL https://raw.githubusercontent.com/Andijabir/WJ_Fikiyubir/main/public/install.sh | sudo bash';
 
   function copyText(id: string, text: string) {
     navigator.clipboard?.writeText(text);
@@ -189,7 +190,7 @@ const { token, user } = await res.json();`;
             </div>
           </div>
           <pre className="bg-slate-900 text-slate-100 font-mono text-xs px-4 py-3 rounded-md overflow-x-auto">
-            {`WJF_REPO_URL="https://github.com/YOUR_ORG/wj_fikiyubir.git" ${installCmd}`}
+            {installCmd}
           </pre>
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
             <span>Port: 3000 (WJF_PORT)</span>

@@ -26,8 +26,8 @@ Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Con
 Requires Node.js 20+.
 
 ```bash
-git clone <your-repo-url> wj-fikiyubir
-cd wj-fikiyubir
+git clone https://github.com/Andijabir/WJ_Fikiyubir.git
+cd WJ_Fikiyubir
 cp .env.example .env
 npm install
 npm run dev
@@ -68,7 +68,7 @@ docker compose --profile postgres up -d --build
 When deploying from GitHub onto a fresh Linux host (requires `root`/`sudo`; installs Docker Engine + Compose automatically if absent):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<user>/<repo>/main/public/install.sh | sudo WJF_REPO_URL=https://github.com/<user>/<repo>.git bash
+curl -fsSL https://raw.githubusercontent.com/Andijabir/WJ_Fikiyubir/main/public/install.sh | sudo bash
 ```
 
 Supported flags and environment variables:

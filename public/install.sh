@@ -2,18 +2,26 @@
 set -euo pipefail
 
 # WJ_Fikiyubir (WJF) Self-Hosted Installer & Uninstaller
-# Install from GitHub repo:
-#   WJF_REPO_URL="https://github.com/<owner>/<repo>.git" curl -fsSL https://your-host/api/install.sh | bash
+# One-line install from GitHub:
+#   curl -fsSL https://raw.githubusercontent.com/Andijabir/WJ_Fikiyubir/main/public/install.sh | sudo bash
+# Or via a running WJF instance:
+#   curl -fsSL https://your-host/api/install.sh | sudo bash
 # Install from a cloned local repository directory:
 #   bash public/install.sh
 # Uninstall (preserves ./backups by default):
 #   bash public/install.sh --uninstall
-#   curl -fsSL https://your-host/api/install.sh | bash -s -- --uninstall
+#   curl -fsSL https://raw.githubusercontent.com/Andijabir/WJ_Fikiyubir/main/public/install.sh | sudo bash -s -- --uninstall
+#   curl -fsSL https://your-host/api/install.sh | sudo bash -s -- --uninstall
 
 CALLER_DIR="$(pwd)"
 WJF_DIR="${WJF_DIR:-/opt/wjf}"
 WJF_PORT="${WJF_PORT:-3000}"
+WJF_DEFAULT_REPO_URL="https://github.com/Andijabir/WJ_Fikiyubir.git"
 WJF_REPO_URL="${WJF_REPO_URL:-}"
+WJF_REPO_EXPLICIT="false"
+if [ -n "$WJF_REPO_URL" ]; then
+  WJF_REPO_EXPLICIT="true"
+fi
 WJF_BRANCH="${WJF_BRANCH:-main}"
 ACTION="install"
 PURGE_ALL="false"
@@ -48,6 +56,7 @@ while [ $# -gt 0 ]; do
       ;;
     --repo)
       WJF_REPO_URL="${2:?--repo requires a git URL}"
+      WJF_REPO_EXPLICIT="true"
       shift 2
       ;;
     --branch)
@@ -164,7 +173,7 @@ fi
 mkdir -p "$WJF_DIR/data" "$WJF_DIR/postgres" "$WJF_DIR/backups" "$WJF_DIR/src"
 
 echo "[2/5] Preparing WJF source files in $WJF_DIR/src..."
-if [ -n "$WJF_REPO_URL" ]; then
+if [ "$WJF_REPO_EXPLICIT" = "true" ]; then
   if [ -d "$WJF_DIR/src/.git" ]; then
     git -C "$WJF_DIR/src" fetch --depth 1 origin "$WJF_BRANCH"
     git -C "$WJF_DIR/src" checkout -f FETCH_HEAD
@@ -182,13 +191,15 @@ elif [ -f "$CALLER_DIR/Dockerfile" ] && [ -f "$CALLER_DIR/package.json" ]; then
     --exclude='./.wjf-data' \
     --exclude='./.wjf-backups' \
     -cf - . | tar -C "$WJF_DIR/src" -xf -
-elif [ -f "$WJF_DIR/src/Dockerfile" ] && [ -f "$WJF_DIR/src/package.json" ]; then
-  echo "Using existing source files in $WJF_DIR/src."
 else
-  echo "Error: No source repository configured and no local WJF source found in $CALLER_DIR." >&2
-  echo "Pass your GitHub repository URL via --repo or WJF_REPO_URL, e.g.:" >&2
-  echo "  WJF_REPO_URL=\"https://github.com/<owner>/<repo>.git\" bash install.sh" >&2
-  exit 1
+  WJF_REPO_URL="${WJF_REPO_URL:-$WJF_DEFAULT_REPO_URL}"
+  if [ -d "$WJF_DIR/src/.git" ]; then
+    git -C "$WJF_DIR/src" fetch --depth 1 origin "$WJF_BRANCH"
+    git -C "$WJF_DIR/src" checkout -f FETCH_HEAD
+  else
+    rm -rf "$WJF_DIR/src"
+    git clone --depth 1 --branch "$WJF_BRANCH" "$WJF_REPO_URL" "$WJF_DIR/src"
+  fi
 fi
 
 cd "$WJF_DIR"

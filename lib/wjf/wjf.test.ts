@@ -864,6 +864,17 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     assert.ok(readmeDisk.toLowerCase().includes('indefinite beta'));
     assert.ok(readmeDisk.toLowerCase().includes(WJF_AUDIT_NOTICE.toLowerCase()));
 
+    const installDisk = fs.readFileSync(path.join(repoRoot, 'public', 'install.sh'), 'utf8');
+    assert.ok(installDisk.includes('https://github.com/Andijabir/WJ_Fikiyubir.git'));
+    assert.ok(!installDisk.includes('<owner>/<repo>'));
+    assert.ok(
+      readmeDisk.includes(
+        'curl -fsSL https://raw.githubusercontent.com/Andijabir/WJ_Fikiyubir/main/public/install.sh | sudo bash'
+      )
+    );
+    assert.ok(!readmeDisk.includes('<user>/<repo>'));
+    assert.ok(!readmeDisk.includes('<your-repo-url>'));
+
     const installRes = await installShGet(
       new NextRequest(
         'http://localhost:3000/api/install.sh?repo=https://github.com/acme/wjf.git&branch=release&uninstall=1'
