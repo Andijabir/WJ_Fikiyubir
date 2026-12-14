@@ -1,6 +1,6 @@
 # Security Policy
 
-## Project Status (`v0.09.0 BETA`)
+## Project Status (`v0.10.0 BETA`)
 
 WJ_Fikiyubir (WJF) is in **indefinite beta**. Some features are untested or incomplete in places and should **not** be used for production workloads or real user data.
 

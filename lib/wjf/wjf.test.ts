@@ -843,12 +843,12 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.status, 'healthy');
-    assert.equal(healthJson.version, '0.09.0');
+    assert.equal(healthJson.version, '0.10.0');
     assert.equal(healthJson.stage, 'BETA');
 
-    assert.equal(WJF_STUDIO_VERSION, '0.09.0');
+    assert.equal(WJF_STUDIO_VERSION, '0.10.0');
     assert.equal(WJF_RELEASE_STAGE, 'BETA');
-    assert.equal(WJF_VERSION_LABEL, 'v0.09.0 BETA');
+    assert.equal(WJF_VERSION_LABEL, 'v0.10.0 BETA');
     assert.equal(WJF_LICENSE_NAME, 'Contribute-Back License (CBL-1.0)');
     const normalizedLicense = WJF_LICENSE_TEXT.replace(/\s+/g, ' ');
     assert.ok(normalizedLicense.includes('TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW'));
@@ -861,7 +861,7 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     assert.ok(licenseDisk.includes('Contribute-Back License (CBL-1.0)'));
     assert.ok(securityDisk.includes(WJF_AUDIT_NOTICE));
     assert.ok(securityDisk.includes('72 hours'));
-    assert.ok(readmeDisk.includes('v0.09.0 BETA'));
+    assert.ok(readmeDisk.includes('v0.10.0 BETA'));
     assert.ok(readmeDisk.toLowerCase().includes('indefinite beta'));
     assert.ok(readmeDisk.toLowerCase().includes(WJF_AUDIT_NOTICE.toLowerCase()));
 
