@@ -20,6 +20,8 @@ import { GET as healthGet } from '../../app/api/v1/health/route';
 import { GET as installShGet } from '../../app/api/install.sh/route';
 import { POST as adminMcpPost } from '../../app/api/admin/mcp/route';
 import { buildWjfMcpDocsMarkdown, WJF_MCP_INITIALIZE_INSTRUCTIONS } from './mcp-docs';
+import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME, WJF_LICENSE_TEXT } from './license';
+import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION, WJF_VERSION_LABEL } from './version';
 import { getState, resetInMemoryState, saveState } from './store';
 import {
   extractTryCloudflareUrl,
@@ -832,9 +834,35 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
   try {
     const healthRes = await healthGet();
     assert.equal(healthRes.status, 200);
-    const healthJson = (await healthRes.json()) as { ok: boolean; status: string };
+    const healthJson = (await healthRes.json()) as {
+      ok: boolean;
+      status: string;
+      version: string;
+      stage: string;
+    };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.status, 'healthy');
+    assert.equal(healthJson.version, '0.09.0');
+    assert.equal(healthJson.stage, 'BETA');
+
+    assert.equal(WJF_STUDIO_VERSION, '0.09.0');
+    assert.equal(WJF_RELEASE_STAGE, 'BETA');
+    assert.equal(WJF_VERSION_LABEL, 'v0.09.0 BETA');
+    assert.equal(WJF_LICENSE_NAME, 'Contribute-Back License (CBL-1.0)');
+    const normalizedLicense = WJF_LICENSE_TEXT.replace(/\s+/g, ' ');
+    assert.ok(normalizedLicense.includes('TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW'));
+    assert.ok(normalizedLicense.includes('DATA LOSS, SECURITY BREACHES'));
+
+    const repoRoot = process.cwd();
+    const licenseDisk = fs.readFileSync(path.join(repoRoot, 'LICENSE'), 'utf8');
+    const securityDisk = fs.readFileSync(path.join(repoRoot, 'SECURITY.md'), 'utf8');
+    const readmeDisk = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
+    assert.ok(licenseDisk.includes('Contribute-Back License (CBL-1.0)'));
+    assert.ok(securityDisk.includes(WJF_AUDIT_NOTICE));
+    assert.ok(securityDisk.includes('72 hours'));
+    assert.ok(readmeDisk.includes('v0.09.0 BETA'));
+    assert.ok(readmeDisk.toLowerCase().includes('indefinite beta'));
+    assert.ok(readmeDisk.toLowerCase().includes(WJF_AUDIT_NOTICE.toLowerCase()));
 
     const installRes = await installShGet(
       new NextRequest(

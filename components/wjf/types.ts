@@ -112,6 +112,8 @@ export type { McpMode };
 
 export interface SystemMetrics {
   hostname: string;
+  wjfVersion?: string;
+  releaseStage?: string;
   platform: string;
   nodeVersion: string;
   systemUptimeSec: number;

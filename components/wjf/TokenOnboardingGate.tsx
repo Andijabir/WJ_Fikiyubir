@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { ArrowRight, Check, Copy, KeyRound, Server } from 'lucide-react';
 import { copyTextSafely } from '@/lib/wjf/clipboard';
 import type { ApiKeyScope } from '@/lib/wjf/types';
-import { WJF_STUDIO_VERSION } from '@/lib/wjf/version';
+import { WJF_LICENSE_NAME } from '@/lib/wjf/license';
+import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 
 export interface IssuedTokenSecret {
   name: string;
@@ -44,6 +45,9 @@ export default function TokenOnboardingGate({
             </span>
             <span className="text-xs font-mono text-slate-500">
               Studio v{WJF_STUDIO_VERSION}
+            </span>
+            <span className="text-[10px] font-mono font-semibold tracking-wider uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-sm">
+              {WJF_RELEASE_STAGE}
             </span>
           </div>
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight text-balance">
@@ -129,7 +133,7 @@ export default function TokenOnboardingGate({
       </div>
 
       <footer className="text-center text-xs text-slate-500 mt-8">
-        WJ_Fikiyubir Studio v{WJF_STUDIO_VERSION} · Self-Hosted BaaS · Zero Vendor Lock-In
+        WJ_Fikiyubir Studio v{WJF_STUDIO_VERSION} {WJF_RELEASE_STAGE} · Indefinite Beta · {WJF_LICENSE_NAME}
       </footer>
     </div>
   );

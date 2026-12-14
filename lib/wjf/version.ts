@@ -1,3 +1,4 @@
 // Studio console version only (do not embed inside self-hosted install.sh / Docker templates).
-// Increment the middle minor digit (+1) whenever a new Studio feature batch is added.
-export const WJF_STUDIO_VERSION = '0.9.0';
+export const WJF_STUDIO_VERSION = '0.09.0';
+export const WJF_RELEASE_STAGE = 'BETA';
+export const WJF_VERSION_LABEL = `v${WJF_STUDIO_VERSION} ${WJF_RELEASE_STAGE}`;

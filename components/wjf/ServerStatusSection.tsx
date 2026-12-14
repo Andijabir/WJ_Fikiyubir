@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { WJF_VERSION_LABEL } from '@/lib/wjf/version';
 import type { SystemMetrics } from './types';
 
 interface ServerStatusSectionProps {
@@ -79,7 +80,7 @@ export default function ServerStatusSection({ authToken }: ServerStatusSectionPr
             Host: {metrics.hostname}
           </h2>
           <p className="text-xs text-slate-500 font-mono mt-0.5">
-            {metrics.platform} · Node {metrics.nodeVersion} · Updated {new Date(metrics.timestamp).toLocaleTimeString()}
+            WJ_Fikiyubir {metrics.wjfVersion ? `v${metrics.wjfVersion} ${metrics.releaseStage || 'BETA'}` : WJF_VERSION_LABEL} · {metrics.platform} · Node {metrics.nodeVersion} · Updated {new Date(metrics.timestamp).toLocaleTimeString()}
           </p>
         </div>
 

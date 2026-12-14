@@ -2,7 +2,8 @@
 
 import { useState, type FormEvent } from 'react';
 import { Check, Copy, Eye, EyeOff, Lock, Server, ShieldCheck, Terminal } from 'lucide-react';
-import { WJF_STUDIO_VERSION } from '@/lib/wjf/version';
+import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME, WJF_LICENSE_TEXT } from '@/lib/wjf/license';
+import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 
 interface AdminGateProps {
   configured: boolean;
@@ -32,6 +33,7 @@ export default function AdminGate({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showLicense, setShowLicense] = useState(false);
   const [mfaStep, setMfaStep] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -118,6 +120,9 @@ export default function AdminGate({
             </span>
             <span className="text-xs font-mono text-slate-500">
               Studio v{WJF_STUDIO_VERSION}
+            </span>
+            <span className="text-[10px] font-mono font-semibold tracking-wider uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-sm">
+              {WJF_RELEASE_STAGE}
             </span>
           </div>
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight text-balance">
@@ -352,8 +357,23 @@ export default function AdminGate({
         </div>
       </div>
 
-      <footer className="text-center text-xs text-slate-500 mt-8">
-        WJ_Fikiyubir Studio v{WJF_STUDIO_VERSION} · Self-Hosted BaaS · Zero Vendor Lock-In
+      <footer className="max-w-lg w-full mx-auto text-center text-xs text-slate-500 mt-8 space-y-2">
+        <div>
+          WJ_Fikiyubir Studio v{WJF_STUDIO_VERSION} {WJF_RELEASE_STAGE} · Indefinite Beta ·{' '}
+          <button
+            type="button"
+            onClick={() => setShowLicense((prev) => !prev)}
+            className="underline hover:text-slate-800 font-medium"
+          >
+            {showLicense ? `Hide ${WJF_LICENSE_NAME}` : WJF_LICENSE_NAME}
+          </button>
+        </div>
+        <div className="text-[11px] text-slate-500">{WJF_AUDIT_NOTICE}</div>
+        {showLicense && (
+          <pre className="text-left text-[11px] font-mono leading-relaxed whitespace-pre-wrap bg-white border border-slate-200 rounded-md p-4 text-slate-700 max-h-64 overflow-y-auto">
+            {WJF_LICENSE_TEXT}
+          </pre>
+        )}
       </footer>
     </div>
   );

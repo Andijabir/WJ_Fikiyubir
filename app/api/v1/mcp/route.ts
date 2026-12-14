@@ -42,6 +42,7 @@ import {
 } from '@/lib/wjf/store';
 import { runAiTerminalCommand } from '@/lib/wjf/terminal';
 import type { McpProposal, McpProposalKind } from '@/lib/wjf/types';
+import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 
 function mcpCorsHeaders(sessionId?: string): Record<string, string> {
   const headers: Record<string, string> = {
@@ -129,6 +130,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       name: 'WJ_Fikiyubir MCP Server',
+      version: WJF_STUDIO_VERSION,
+      stage: WJF_RELEASE_STAGE,
       protocolVersion: '2025-03-26',
       supportedProtocolVersions: ['2025-03-26', '2024-11-05'],
       transports: ['streamable-http', 'sse', 'http-json-rpc'],
@@ -291,7 +294,13 @@ async function dispatchMcpRpc(
       id,
       result: {
         protocolVersion,
-        serverInfo: { name: 'wjf-mcp-server', version: '1.5.0', mode, censored },
+        serverInfo: {
+          name: 'wjf-mcp-server',
+          version: `${WJF_STUDIO_VERSION}-beta`,
+          stage: WJF_RELEASE_STAGE,
+          mode,
+          censored,
+        },
         capabilities: {
           tools: { listChanged: false },
           resources: { subscribe: false, listChanged: false },

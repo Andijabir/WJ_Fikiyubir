@@ -23,7 +23,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { WJF_STUDIO_VERSION } from '@/lib/wjf/version';
+import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME } from '@/lib/wjf/license';
+import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 import type { NavSectionId, OverviewData } from './types';
 import OverviewSection from './OverviewSection';
 import AuthSection from './AuthSection';
@@ -212,6 +213,9 @@ export default function WjfConsole({
           <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap">
             v{WJF_STUDIO_VERSION}
           </span>
+          <span className="text-[10px] font-mono font-semibold tracking-wider uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-sm shrink-0">
+            {WJF_RELEASE_STAGE}
+          </span>
         </div>
         <button
           type="button"
@@ -269,8 +273,9 @@ export default function WjfConsole({
 
       <div className="px-4 py-3 border-t border-slate-200 text-xs text-slate-500">
         <div className="font-medium text-slate-800 truncate">{data.admin.email}</div>
-        <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-          {data.postgres.mode === 'postgresql' ? 'PostgreSQL' : 'Embedded SQL'}
+        <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[11px] text-slate-500">
+          <span>{data.postgres.mode === 'postgresql' ? 'PostgreSQL' : 'Embedded SQL'}</span>
+          <span>v{WJF_STUDIO_VERSION} {WJF_RELEASE_STAGE}</span>
         </div>
       </div>
     </div>
@@ -314,6 +319,9 @@ export default function WjfConsole({
               <h1 className="font-display font-bold text-slate-900 truncate">
                 {activeTitle}
               </h1>
+              <span className="hidden sm:inline font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                v{WJF_STUDIO_VERSION} {WJF_RELEASE_STAGE}
+              </span>
             </div>
           </div>
 
@@ -457,6 +465,22 @@ export default function WjfConsole({
             )}
           </motion.div>
         </main>
+
+        <footer className="border-t border-slate-200 bg-white px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <div>
+            <span className="font-mono font-medium text-slate-700">
+              WJ_Fikiyubir v{WJF_STUDIO_VERSION} {WJF_RELEASE_STAGE}
+            </span>{' '}
+            · Indefinite Beta · {WJF_AUDIT_NOTICE}
+          </div>
+          <button
+            type="button"
+            onClick={() => selectSection('security')}
+            className="underline hover:text-slate-900 font-medium whitespace-nowrap"
+          >
+            {WJF_LICENSE_NAME}
+          </button>
+        </footer>
       </div>
     </div>
   );

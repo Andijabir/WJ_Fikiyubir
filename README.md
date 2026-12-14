@@ -1,6 +1,12 @@
-# WJ_Fikiyubir (WJF)
+# WJ_Fikiyubir (WJF) — `v0.09.0 BETA`
 
 Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Context Protocol (MCP) bridge, relational database + RLS + anti-injection engine, local object storage, sandboxed edge functions, API gateway, TOTP MFA, and verified backup/uninstall tooling.
+
+---
+
+## Status Notice
+
+> **Indefinite Beta (`v0.09.0 BETA`)**: WJ_Fikiyubir is provided in **indefinite beta**. Code is untested in places, features may be incomplete or change without notice, and **security measures are implemented but have not been independently audited**. **Do not use this software for production workloads or real user data.**
 
 ---
 
@@ -166,3 +172,18 @@ Validate installer shell syntax:
 ```bash
 bash -n public/install.sh
 ```
+
+---
+
+## Security & Vulnerability Reporting
+
+Security measures are implemented but have not been independently audited. If you discover a security vulnerability, please follow [SECURITY.md](./SECURITY.md) and report it privately to `andijabirtrilaksana759@gmail.com` — I will respond within **72 hours**.
+
+---
+
+## License
+
+WJ_Fikiyubir (`v0.09.0 BETA`) is licensed under the **Contribute-Back License (CBL-1.0)** — see [LICENSE](./LICENSE) for the complete terms.
+
+- **Contribute Back**: If you modify or build upon this software and distribute it or make it available over a network, you must make your complete corresponding source code available under the same license.
+- **No Warranty (Indefinite Beta) & No Liability**: Provided in indefinite beta with no warranty of any kind. To the maximum extent permitted by applicable law, the copyright holders and contributors are not liable for any damages, data loss, security breaches, or other losses arising from use of the software. Users are solely responsible for securing deployments and backing up data.

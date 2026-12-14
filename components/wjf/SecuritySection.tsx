@@ -6,11 +6,21 @@ import {
   Check,
   Copy,
   Download,
+  FileText,
   Lock,
   ShieldAlert,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import {
+  WJF_AUDIT_NOTICE,
+  WJF_BETA_WARNING,
+  WJF_LICENSE_NAME,
+  WJF_LICENSE_TEXT,
+  WJF_SECURITY_CONTACT,
+  WJF_SECURITY_RESPONSE_SLA,
+} from '@/lib/wjf/license';
+import { WJF_VERSION_LABEL } from '@/lib/wjf/version';
 import type { OverviewData } from './types';
 
 interface SecuritySectionProps {
@@ -471,9 +481,18 @@ export default function SecuritySection({
 
       {/* Security Enforcement Summary */}
       <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-        <h2 className="font-display text-base font-semibold text-slate-900">
-          Active Security Hardening Policies
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            Active Security Hardening Policies
+          </h2>
+          <span className="font-mono text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-sm">
+            {WJF_VERSION_LABEL} · Unaudited
+          </span>
+        </div>
+        <div className="border border-amber-200 bg-amber-50/70 rounded-md px-3.5 py-2.5 text-xs text-amber-950 space-y-1">
+          <div className="font-semibold">{WJF_AUDIT_NOTICE}</div>
+          <div className="text-amber-900">{WJF_BETA_WARNING}</div>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div className="border border-slate-200 rounded-md p-3">
             <div className="font-semibold text-slate-900">Sliding-Window Rate Limiting</div>
@@ -500,6 +519,29 @@ export default function SecuritySection({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* License & Vulnerability Reporting */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-teal-700" aria-hidden="true" />
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              License &amp; Vulnerability Reporting ({WJF_LICENSE_NAME})
+            </h2>
+          </div>
+          <span className="text-xs font-mono text-slate-500">{WJF_VERSION_LABEL}</span>
+        </div>
+        <p className="text-xs text-slate-600">
+          Report security vulnerabilities to{' '}
+          <span className="font-mono font-semibold text-slate-900">{WJF_SECURITY_CONTACT}</span>{' '}
+          ({WJF_SECURITY_RESPONSE_SLA}). Use of this software is subject to the{' '}
+          {WJF_LICENSE_NAME} below, including indefinite beta status and no liability for data loss
+          or security breaches to the maximum extent permitted by applicable law.
+        </p>
+        <pre className="text-[11px] font-mono leading-relaxed whitespace-pre-wrap bg-slate-50 border border-slate-200 rounded-md p-4 text-slate-700 max-h-64 overflow-y-auto">
+          {WJF_LICENSE_TEXT}
+        </pre>
       </div>
 
       {/* Uninstall / Delete WJF Danger Zone */}

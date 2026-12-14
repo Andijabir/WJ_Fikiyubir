@@ -5,6 +5,7 @@ import { buildWjfMcpDocsMarkdown, type McpDocsTopic } from './mcp-docs';
 import { deleteStorageFile, getDataDir, getState, saveState } from './store';
 import { applyRetentionPolicy } from './retention';
 import type { McpMode } from './types';
+import { WJF_VERSION_LABEL } from './version';
 
 export interface TerminalCommandResult {
   output: string;
@@ -268,7 +269,7 @@ export function runSafeTerminalCommand(rawCommand: string): TerminalCommandResul
       return {
         exitCode: 0,
         output: [
-          `Instance: ${state.instanceName}`,
+          `Instance: ${state.instanceName} (${WJF_VERSION_LABEL})`,
           `Database: ${state.postgresUrlConfigured ? 'PostgreSQL (External)' : 'Embedded Relational Store'} (${state.tables.length} tables)`,
           `Auth Users: ${state.appUsers.length}`,
           `Storage: ${state.buckets.length} buckets, ${state.objects.length} objects`,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateAdmin } from '@/lib/wjf/auth';
 import { checkPostgresStatus, getDataDir } from '@/lib/wjf/store';
+import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,6 +57,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       hostname: os.hostname(),
+      wjfVersion: WJF_STUDIO_VERSION,
+      releaseStage: WJF_RELEASE_STAGE,
       platform: `${os.type()} ${os.release()} (${os.arch()})`,
       nodeVersion: process.version,
       systemUptimeSec: Math.floor(os.uptime()),
