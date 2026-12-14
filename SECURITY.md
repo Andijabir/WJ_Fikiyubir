@@ -10,7 +10,7 @@ WJ_Fikiyubir (WJF) is in **indefinite beta**. Some features are untested or inco
 
 Please report suspected security vulnerabilities privately rather than opening a public GitHub issue:
 
-- **Email**: [andijabirtrilaksana759@gmail.com](mailto:andijabirtrilaksana759@gmail.com)
+- **Email**: [workandi000@gmail.com](mailto:workandi000@gmail.com)
 - **GitHub**: Use private vulnerability reporting (GitHub Security Advisories) if enabled on the repository.
 
 When reporting an issue, please include:
