@@ -7,7 +7,11 @@ import {
 } from '@/lib/wjf/mcp-handshake';
 import { normalizePublicBaseUrl } from '@/lib/wjf/mcp-transport';
 import { addNotification, getState, saveState } from '@/lib/wjf/store';
-import { startCloudflaredTunnel, stopCloudflaredTunnelSync } from '@/lib/wjf/tunnel';
+import {
+  getTunnelStatus,
+  startCloudflaredTunnel,
+  stopCloudflaredTunnelSync,
+} from '@/lib/wjf/tunnel';
 import type { McpMode } from '@/lib/wjf/types';
 
 export async function POST(req: NextRequest) {
@@ -109,12 +113,13 @@ export async function POST(req: NextRequest) {
     const tunnel = await startCloudflaredTunnel();
     if (tunnel.status === 'running' && tunnel.url) {
       state.mcp.publicBaseUrl = tunnel.url;
+      state.mcp.requireToken = true;
       saveState(state);
       addNotification({
-        category: 'system',
-        severity: 'info',
+        category: 'security',
+        severity: 'warning',
         title: 'Cloudflared Tunnel Active',
-        message: `MCP Bridge exposed at ${tunnel.url}${state.mcp.endpointPath}`,
+        message: `MCP Bridge exposed at ${tunnel.url}${state.mcp.endpointPath} (token authentication locked ON).`,
       });
       return NextResponse.json({ ok: true, tunnel, mcp: state.mcp });
     }
@@ -150,6 +155,27 @@ export async function POST(req: NextRequest) {
     nextPublicBaseUrl = normalized.url;
   }
 
+  const previousMode = state.mcp.mode;
+  const tunnelRunning = getTunnelStatus().status === 'running';
+  const mustRequireToken =
+    nextMode === 'full_authority' || Boolean(nextPublicBaseUrl) || tunnelRunning;
+
+  if (body.requireToken === false && mustRequireToken) {
+    return NextResponse.json(
+      {
+        error:
+          'Token authentication cannot be disabled while Full Authority mode, a Public Base URL, or Cloudflared Tunnel is active.',
+      },
+      { status: 400 }
+    );
+  }
+
+  const nextRequireToken = mustRequireToken
+    ? true
+    : body.requireToken !== undefined
+    ? Boolean(body.requireToken)
+    : state.mcp.requireToken;
+
   const toolsPatch =
     body.allowedTools && typeof body.allowedTools === 'object'
       ? (body.allowedTools as Partial<Record<keyof typeof state.mcp.allowedTools, unknown>>)
@@ -160,8 +186,7 @@ export async function POST(req: NextRequest) {
     mode: nextMode,
     endpointPath: '/api/v1/mcp',
     publicBaseUrl: nextPublicBaseUrl,
-    requireToken:
-      body.requireToken !== undefined ? Boolean(body.requireToken) : state.mcp.requireToken,
+    requireToken: nextRequireToken,
     censored:
       body.censored !== undefined ? Boolean(body.censored) : state.mcp.censored,
     allowedTools: {
@@ -209,5 +234,14 @@ export async function POST(req: NextRequest) {
   };
 
   saveState(state);
+  if (previousMode !== 'full_authority' && state.mcp.mode === 'full_authority') {
+    addNotification({
+      category: 'security',
+      severity: 'warning',
+      title: 'MCP Full Authority Enabled',
+      message:
+        'Direct MCP execution and storage deletion enabled (token authentication locked ON). Switch back to read_propose when unattended.',
+    });
+  }
   return NextResponse.json({ ok: true, mcp: state.mcp });
 }

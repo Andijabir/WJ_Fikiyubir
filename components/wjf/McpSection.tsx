@@ -148,6 +148,8 @@ export default function McpSection({
   const isPreviewOrigin = isAiStudioPreviewOrigin(origin);
   const isLocalOrigin = isLocalhostOrigin(origin);
   const tunnelRunning = data.tunnel?.status === 'running' && Boolean(data.tunnel.url);
+  const tokenAuthLocked =
+    data.mcp.mode === 'full_authority' || Boolean(data.mcp.publicBaseUrl) || tunnelRunning;
   const activeTunnelError = tunnelError ?? data.tunnel?.error ?? null;
 
   const clientConfig = JSON.stringify(
@@ -555,7 +557,7 @@ export default function McpSection({
           >
             <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              Full Authority is active: authenticated MCP agents can deploy backend code, alter tables, and add routes immediately without human challenge codes.
+              Full Authority is active: authenticated MCP agents can deploy backend code, alter tables, and delete storage objects immediately. Token authentication is locked ON; if exposed over a public URL or tunnel, guard your <span className="font-mono">mcp_agent</span> token against leaks or prompt injection and prefer <strong>Read &amp; Propose</strong> for untrusted workflows.
             </span>
           </div>
         )}
@@ -817,18 +819,31 @@ export default function McpSection({
             Access &amp; Tool Permissions
           </h2>
 
-          <label className="flex items-center justify-between p-3 border border-slate-200 rounded-md cursor-pointer">
+          <label
+            className={`flex items-center justify-between p-3 border border-slate-200 rounded-md ${
+              tokenAuthLocked ? 'bg-slate-50 cursor-not-allowed' : 'cursor-pointer'
+            }`}
+          >
             <div>
               <span className="block text-sm font-medium text-slate-900">
                 Require Bearer API Token
               </span>
               <span className="block text-xs text-slate-500">
-                Restricts agent access to tokens with <span className="font-mono">mcp_agent</span> or <span className="font-mono">service_role</span> scope.
+                {tokenAuthLocked
+                  ? 'Locked ON while Full Authority, Public Base URL, or Cloudflared Tunnel is active.'
+                  : 'Restricts agent access to tokens with '}
+                {!tokenAuthLocked && (
+                  <>
+                    <span className="font-mono">mcp_agent</span> or{' '}
+                    <span className="font-mono">service_role</span> scope.
+                  </>
+                )}
               </span>
             </div>
             <input
               type="checkbox"
-              checked={pendingFlags.requireToken ?? data.mcp.requireToken}
+              disabled={tokenAuthLocked}
+              checked={tokenAuthLocked || (pendingFlags.requireToken ?? data.mcp.requireToken)}
               onChange={(e) => toggleFlag('requireToken', e.target.checked)}
               className="accent-teal-700"
             />

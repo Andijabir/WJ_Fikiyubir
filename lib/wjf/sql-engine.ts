@@ -116,23 +116,167 @@ function splitCsvRespectingQuotes(input: string): string[] {
   return out;
 }
 
+interface SqlScanResult {
+  unquotedText: string;
+  identifiers: string[];
+}
+
+function scanSqlOutsideQuotes(query: string): SqlScanResult {
+  let unquoted = '';
+  const identifiers: string[] = [];
+  let i = 0;
+
+  while (i < query.length) {
+    const ch = query[i];
+    const next = query[i + 1] ?? '';
+
+    // Single-quoted string literal ('...' with '' escapes)
+    if (ch === "'") {
+      i += 1;
+      let closed = false;
+      while (i < query.length) {
+        if (query[i] === "'" && query[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        if (query[i] === "'") {
+          closed = true;
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) {
+        throw new Error('Unterminated SQL string literal');
+      }
+      unquoted += ' __STR__ ';
+      continue;
+    }
+
+    // Double-quoted SQL identifier ("..." with "" escapes)
+    if (ch === '"') {
+      i += 1;
+      let ident = '';
+      let closed = false;
+      while (i < query.length) {
+        if (query[i] === '"' && query[i + 1] === '"') {
+          ident += '"';
+          i += 2;
+          continue;
+        }
+        if (query[i] === '"') {
+          closed = true;
+          i += 1;
+          break;
+        }
+        ident += query[i];
+        i += 1;
+      }
+      if (!closed) {
+        throw new Error('Unterminated SQL quoted identifier');
+      }
+      if (ident) {
+        identifiers.push(ident.toLowerCase());
+      }
+      unquoted += ` ${ident} `;
+      continue;
+    }
+
+    // Dollar-quoting ($$ or $tag$) is blocked outside allowlisted grammar
+    if (ch === '$') {
+      throw new Error('Dollar-quoted SQL blocks ($...$) are blocked by SQL parser policy');
+    }
+
+    // Comments outside string literals are blocked
+    if (ch === '-' && next === '-') {
+      throw new Error('SQL comments (-- or /*) are blocked by SQL parser policy');
+    }
+    if (ch === '/' && next === '*') {
+      throw new Error('SQL comments (-- or /*) are blocked by SQL parser policy');
+    }
+
+    // Stacked statements outside quotes are blocked
+    if (ch === ';') {
+      throw new Error('Stacked multi-statement SQL queries are blocked');
+    }
+
+    if (/[a-zA-Z_]/.test(ch)) {
+      let word = ch;
+      i += 1;
+      while (i < query.length && /[a-zA-Z0-9_$]/.test(query[i])) {
+        word += query[i];
+        i += 1;
+      }
+      identifiers.push(word.toLowerCase());
+      unquoted += word;
+      continue;
+    }
+
+    unquoted += ch;
+    i += 1;
+  }
+
+  return { unquotedText: unquoted.trim(), identifiers };
+}
+
+const ALLOWED_STATEMENT_PREFIXES = [
+  /^SHOW\s+TABLES$/i,
+  /^SELECT\b/i,
+  /^INSERT\s+INTO\b/i,
+  /^UPDATE\b/i,
+  /^DELETE\s+FROM\b/i,
+  /^CREATE\s+TABLE\b/i,
+  /^ALTER\s+TABLE\b/i,
+  /^DROP\s+TABLE\b/i,
+];
+
+const BLOCKED_SYSTEM_IDENTIFIERS = new Set([
+  'pg_sleep',
+  'pg_read_file',
+  'pg_read_binary_file',
+  'pg_ls_dir',
+  'pg_stat_file',
+  'pg_execute_server_program',
+  'lo_import',
+  'lo_export',
+  'dblink',
+  'dblink_exec',
+  'dblink_connect',
+  'query_to_xml',
+  'inet_server_addr',
+  'inet_client_addr',
+  'current_setting',
+  'set_config',
+]);
+
 export function assertSafeSql(query: string): void {
   const trimmed = query.trim().replace(/;+\s*$/, '');
   if (!trimmed) {
     throw new Error('SQL query cannot be empty');
   }
-  if (/;/.test(trimmed)) {
-    throw new Error('Stacked multi-statement SQL queries are blocked');
+
+  const { unquotedText, identifiers } = scanSqlOutsideQuotes(trimmed);
+
+  const allowedVerb = ALLOWED_STATEMENT_PREFIXES.some((pattern) => pattern.test(unquotedText));
+  if (!allowedVerb) {
+    throw new Error(
+      'SQL statement is not in the allowlisted grammar (SHOW TABLES, SELECT, INSERT, UPDATE, DELETE, CREATE TABLE, ALTER TABLE, DROP TABLE)'
+    );
   }
-  if (/--|\/\*/.test(trimmed)) {
-    throw new Error('SQL comments (-- or /*) are blocked by anti-injection policy');
+
+  if (/\b(into\s+outfile|into\s+dumpfile|copy\s+.+\s+program|alter\s+system|drop\s+database)\b/i.test(unquotedText)) {
+    throw new Error('Dangerous SQL system operation blocked by SQL parser policy');
   }
-  if (
-    /\b(pg_sleep|pg_read_file|pg_ls_dir|lo_import|lo_export|into\s+outfile|into\s+dumpfile|copy\s+.+\s+program|alter\s+system|drop\s+database)\b/i.test(
-      trimmed
-    )
-  ) {
-    throw new Error('Dangerous SQL system operation blocked by anti-injection policy');
+
+  for (const ident of identifiers) {
+    if (
+      BLOCKED_SYSTEM_IDENTIFIERS.has(ident) ||
+      ident.startsWith('pg_') ||
+      ident.startsWith('lo_') ||
+      ident.startsWith('dblink')
+    ) {
+      throw new Error(`System identifier "${ident}" is blocked by SQL parser policy`);
+    }
   }
 }
 

@@ -12,12 +12,12 @@ Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Con
 
 ## Core Capabilities
 
-- **Database Engine & RLS**: Embedded transactional relational store out of the box (no external DB required) or optional external PostgreSQL via `DATABASE_URL`, with SQL editor (`SHOW TABLES`, `SELECT ... ORDER BY ... LIMIT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`, `DROP TABLE`), Row-Level Security policies (`public_read`, `authenticated`, `owner_only`, `admin_only`), and anti-injection AST/statement guards.
+- **Database Engine & RLS**: Zero-config single-node JSON snapshot store (atomic `fsync` writes + `.bak.json` recovery) for local prototyping, or optional external **PostgreSQL 16** via `DATABASE_URL` (provisioned automatically by `install.sh` / Docker Compose `--profile postgres`). Public Data API (`/api/v1/db/[table]`) uses structured JSON CRUD with Row-Level Security (`public`, `authenticated`, `owner_only`, `admin_only`) rather than raw SQL; Admin/MCP SQL runs through a quote-aware SQL lexer + allowlisted grammar (`SHOW TABLES`, `SELECT ... ORDER BY ... LIMIT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN`, `DROP TABLE`).
 - **Auth, Tokens & MFA**: Scrypt password hashing, HMAC-SHA256 session cookies and scoped API keys (`public_anon`, `service_role`, `mcp_agent`), one-time onboarding key & deletion-seed confirmation gate, and RFC 6238 TOTP Multi-Factor Authentication.
 - **Object Storage**: Bucket isolation with public/private read controls, multipart upload & static serving (`/api/v1/storage/files/[bucket]/[...key]`), path-traversal confinement, and sandboxed MCP deletion.
-- **Edge Functions & API Gateway**: Sandboxed async `(input, context)` JavaScript functions invoked at `/api/v1/fn/[slug]`, plus configurable gateway routes (`/api/v1/gateway/[...path]`) and execution logs.
-- **MCP Bridge & OpenBot Compatibility**: Streamable HTTP (`2025-03-26` & `2024-11-05`), SSE streaming (`Accept: text/event-stream`), JSON-RPC batching, `resources/list` + `resources/read` (`wjf://docs/*`), `prompts/list` + `prompts/get` (`wjf_quickstart`), built-in `get_mcp_docs` & `/api/v1/mcp/docs`, Censored Mode redaction, 3-step `read_propose` challenge-response-commit handshake, `full_authority` immediate apply, and one-click Cloudflared quick tunnels (`trycloudflare.com`).
-- **Lifecycle, Retention & Uninstall**: Scheduled/manual retention cleanup policies, atomic state backup snapshots (`wjf-state.bak.json`), `/api/v1/health` probe, browser + persistent server ZIP export (`WJF_BACKUP_DIR`), and seed-verified full instance wipe.
+- **Edge Functions & API Gateway**: Process-isolated async `(input, context)` JavaScript handlers executed in a fresh Node.js child process (`--permission` / `--experimental-permission`, empty `env`, 64 MB V8 heap limit, `fetch` removed, `SIGKILL` timeout) at `/api/v1/fn/[slug]`, plus configurable gateway routes (`/api/v1/gateway/[...path]`) and execution logs.
+- **MCP Bridge & OpenBot Compatibility**: Streamable HTTP (`2025-03-26` & `2024-11-05`), SSE streaming (`Accept: text/event-stream`), JSON-RPC batching, `resources/list` + `resources/read` (`wjf://docs/*`), `prompts/list` + `prompts/get` (`wjf_quickstart`), built-in `get_mcp_docs` & `/api/v1/mcp/docs`, Censored Mode redaction, 3-step `read_propose` challenge-response-commit handshake, `full_authority` immediate apply (with mandatory token auth lock), and one-click Cloudflared quick tunnels (`trycloudflare.com`).
+- **Lifecycle, Retention & Uninstall**: Scheduled/manual retention cleanup policies, atomic `fsync` state snapshots (`wjf-state.bak.json`), `/api/v1/health` probe, browser + persistent server ZIP export (`WJF_BACKUP_DIR`), and seed-verified full instance wipe.
 
 ---
 
@@ -79,7 +79,7 @@ Supported flags and environment variables:
 - `--uninstall`: stop and remove WJF containers while preserving backups in `./backups`
 - `--uninstall --purge`: stop containers **and** delete `./data`, `./postgres`, and `./backups`
 
-A running WJF instance also serves a configured copy of the script at `GET /api/install.sh` (supports `?repo=...&branch=...&uninstall=1`).
+A running WJF instance also serves a configured copy of the script at `GET /api/install.sh` (supports `?repo=...&branch=...&uninstall=1`). You can inspect the full script directly in [`public/install.sh`](./public/install.sh) before piping it to `sudo bash`, or clone and run `docker compose up -d --build` instead.
 
 ---
 
@@ -101,9 +101,10 @@ A running WJF instance also serves a configured copy of the script at `GET /api/
 - **Admin Passcode & Session Signing**: Passcodes use per-salt `crypto.scryptSync` + constant-time `crypto.timingSafeEqual`. Sessions and deletion tokens are HMAC-SHA256 signed with cookie flags `HttpOnly`, `SameSite=Lax`, and `Path=/`.
 - **Two-Factor Authentication (TOTP MFA)**: Enroll standard authenticator apps (`otpauth://` + manual secret) under **Security**. Login requires a valid 6-digit TOTP code whenever MFA is enabled.
 - **Sliding-Window Rate Limiting**: Built-in rate limiting on admin login, app user login/signup, MCP requests, and gateway invocations.
-- **SQL Anti-Injection & RLS**: Multi-statement stacked queries (`;`), SQL comments (`--`, `/*`), and dangerous PostgreSQL system functions (`pg_sleep`, `pg_read_file`, `lo_import`, `COPY ... PROGRAM`, `ALTER SYSTEM`, `DROP DATABASE`) are rejected before execution. End-user queries pass through table RLS checks.
+- **Structured Data API, SQL Lexer & RLS**: Public `/api/v1/db/[table]` requests never accept raw SQL — they execute structured JSON CRUD with identifier allowlisting and table RLS enforcement. Admin/MCP SQL runs through a quote-aware lexer and allowlisted statement grammar (blocking comments, stacked queries, dollar-quoting, and `pg_*` / `lo_*` / `dblink` identifiers outside string literals), plus a 5s `statement_timeout` on external PostgreSQL.
+- **Process-Isolated Edge Functions**: Handlers run in an ephemeral Node.js child process with `--permission` / `--experimental-permission` (blocking filesystem reads/writes, `child_process`, and `worker_threads`), an empty `env` (`{}`), a 64 MB V8 heap cap, `globalThis.fetch` removed, and a `SIGKILL` timeout — not `node:vm`.
 - **SSRF & Storage Confinement**: Outbound webhooks reject loopback, link-local, and RFC1918 private IPs; object storage resolves paths inside `<dataDir>/storage/<bucket>/<key>` and blocks `..` escapes and wildcards.
-- **Data Censored Mode**: Optional MCP toggle that redacts row text/URLs, emails, storage keys, analytics paths, and notification bodies while blocking `WHERE` / `SUBSTR` inference probes.
+- **MCP Exposure Guardrails & Data Censored Mode**: Enabling `full_authority` or exposing `/api/v1/mcp` via a Public Base URL or Cloudflared tunnel locks bearer token authentication ON and logs security alerts. Keep `read_propose` enabled for untrusted or internet-exposed workflows, and enable Censored Mode to redact row text/URLs, emails, storage keys, analytics paths, and notification bodies while blocking `WHERE` / `SUBSTR` inference probes.
 - **8-Word Deletion Seed & Safe Uninstall**: Generated once at initial setup. Deleting the instance requires verifying the seed, choosing **Download Backup ZIP + Wipe** (saves ZIP locally and in `WJF_BACKUP_DIR`) or **Wipe Clean Immediately** (requires re-entering the seed), and accepting three explicit waivers.
 
 ---

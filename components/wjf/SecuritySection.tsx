@@ -507,15 +507,15 @@ export default function SecuritySection({
             </div>
           </div>
           <div className="border border-slate-200 rounded-md p-3">
-            <div className="font-semibold text-slate-900">SQL Anti-Injection Guard</div>
+            <div className="font-semibold text-slate-900">SQL Lexer &amp; Structured CRUD</div>
             <div className="text-slate-500 mt-1">
-              Blocks stacked queries, SQL comments, system functions (<span className="font-mono">pg_sleep</span>, <span className="font-mono">pg_read_file</span>), and Censored-mode probing.
+              Public Data API uses structured JSON CRUD (no raw SQL). Admin/MCP SQL runs a quote-aware lexer + statement allowlist blocking comments, dollar-quoting, stacked queries, and <span className="font-mono">pg_*</span> / <span className="font-mono">lo_*</span> calls.
             </div>
           </div>
           <div className="border border-slate-200 rounded-md p-3">
-            <div className="font-semibold text-slate-900">Upload &amp; Header Hardening</div>
+            <div className="font-semibold text-slate-900">Subprocess Edge Isolation &amp; Upload Hardening</div>
             <div className="text-slate-500 mt-1">
-              Blocks HTML/executable uploads, strips SVG scripts/handlers, and enforces <span className="font-mono">nosniff</span> + SVG sandbox CSP headers.
+              Edge functions run in ephemeral <span className="font-mono">--permission</span> child processes (empty env, 64 MB heap, <span className="font-mono">SIGKILL</span> timeout); uploads strip SVG scripts and enforce <span className="font-mono">nosniff</span> + sandbox CSP headers.
             </div>
           </div>
         </div>

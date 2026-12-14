@@ -5,3 +5,9 @@ coverage/
 *.log
 .env*
 !.env.example
+.wjf-data/
+.wjf-backups/
+.playwright-cli/
+*.tsbuildinfo
+tsconfig.tsbuildinfo
+

@@ -435,13 +435,37 @@ export function saveState(state: WjfState): void {
   if (fs.existsSync(filePath)) {
     try {
       fs.copyFileSync(filePath, backupPath);
+      fs.chmodSync(backupPath, 0o600);
     } catch {
       // Non-fatal backup write failure
     }
   }
   const tmpPath = `${filePath}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(tmpPath, serialized, 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(tmpPath, 'w', 0o600);
+    fs.writeSync(fd, serialized, 0, 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error
+      }
+    }
+    try {
+      if (fs.existsSync(tmpPath)) {
+        fs.unlinkSync(tmpPath);
+      }
+    } catch {
+      // Ignore temp cleanup error
+    }
+    throw err;
+  }
   globalForStore.__wjfState = state;
 }
 
@@ -500,7 +524,7 @@ export async function checkPostgresStatus(): Promise<{
     return {
       mode: 'embedded',
       connected: true,
-      version: 'WJF Embedded Relational Engine (Set DATABASE_URL for external PostgreSQL)',
+      version: 'WJF Single-Node JSON Snapshot Store (set DATABASE_URL for PostgreSQL 16)',
     };
   }
 

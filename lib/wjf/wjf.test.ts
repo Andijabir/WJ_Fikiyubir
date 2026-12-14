@@ -23,6 +23,7 @@ import { buildWjfMcpDocsMarkdown, WJF_MCP_INITIALIZE_INSTRUCTIONS } from './mcp-
 import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME, WJF_LICENSE_TEXT } from './license';
 import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION, WJF_VERSION_LABEL } from './version';
 import { getState, resetInMemoryState, saveState } from './store';
+import { runEdgeFunction } from './function-runner';
 import {
   extractTryCloudflareUrl,
   formatCloudflaredError,
@@ -908,5 +909,136 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     fs.rmSync(tmpDir, { recursive: true, force: true });
     if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
     else delete process.env.WJF_DATA_DIR;
+  }
+});
+
+test('quote-aware SQL lexer, subprocess --permission edge isolation, gitignore hygiene, and MCP token lock hold under attack vectors', async () => {
+  const prevDir = process.env.WJF_DATA_DIR;
+  const prevSecret = process.env.GEMINI_API_KEY;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wjf-sec-hardening-'));
+  process.env.WJF_DATA_DIR = tmpDir;
+  process.env.GEMINI_API_KEY = 'super-secret-should-never-leak';
+  resetInMemoryState();
+
+  try {
+    // 1. Quote-aware SQL lexer allows special tokens inside quoted values while blocking bypasses
+    assert.doesNotThrow(() =>
+      assertSafeSql("INSERT INTO posts (title) VALUES ('hello; -- /* pg_sleep(5)')")
+    );
+    assert.throws(() => assertSafeSql('SELECT pg_catalog.pg_sleep(5)'));
+    assert.throws(() => assertSafeSql('SELECT * FROM posts /* bypass */'));
+    assert.throws(() => assertSafeSql('DO $$ BEGIN PERFORM 1; END $$'));
+    assert.throws(() => assertSafeSql('GRANT ALL ON posts TO PUBLIC'));
+
+    // 2. Repo hygiene in .gitignore
+    const gitignore = fs.readFileSync(path.join(process.cwd(), '.gitignore'), 'utf8');
+    assert.ok(gitignore.includes('.wjf-data/'));
+    assert.ok(gitignore.includes('tsconfig.tsbuildinfo'));
+
+    // 3. Process-isolated edge function runner (--permission + empty env + timeout)
+    const state = getState();
+    const okRun = await runEdgeFunction('hello-world', { ping: 123 });
+    assert.equal(okRun.status, 200);
+    assert.equal((okRun.result as { ok?: boolean })?.ok, true);
+
+    state.functions.push(
+      {
+        id: 'fn_escape_test',
+        slug: 'escape-probe',
+        name: 'Escape Probe',
+        description: 'Tests process & permission isolation',
+        code: `
+          const proc = (() => {}).constructor('return typeof process !== "undefined" ? process : null')();
+          const envCount = proc && proc.env ? Object.keys(proc.env).length : 0;
+          const leakedSecret = proc && proc.env ? proc.env.GEMINI_API_KEY : undefined;
+          let fsBlocked = false;
+          try {
+            if (proc && proc.getBuiltinModule) {
+              proc.getBuiltinModule('node:fs').readFileSync('/etc/passwd', 'utf8');
+            }
+          } catch (e) {
+            fsBlocked = true;
+          }
+          return { envCount, leakedSecret: leakedSecret ?? null, fsBlocked, hasFetch: typeof fetch };
+        `,
+        enabled: true,
+        timeoutMs: 1500,
+        updatedAt: new Date().toISOString(),
+        invocations: 0,
+        lastRunAt: null,
+      },
+      {
+        id: 'fn_loop_test',
+        slug: 'infinite-loop',
+        name: 'Infinite Loop',
+        description: 'Tests SIGKILL preemption',
+        code: 'while (true) {}',
+        enabled: true,
+        timeoutMs: 250,
+        updatedAt: new Date().toISOString(),
+        invocations: 0,
+        lastRunAt: null,
+      }
+    );
+    saveState(state);
+
+    const escapeRes = await runEdgeFunction('escape-probe', {});
+    assert.equal(escapeRes.status, 200);
+    const escapeOut = escapeRes.result as {
+      envCount: number;
+      leakedSecret: string | null;
+      fsBlocked: boolean;
+      hasFetch: string;
+    };
+    assert.equal(escapeOut.envCount, 0);
+    assert.equal(escapeOut.leakedSecret, null);
+    assert.equal(escapeOut.fsBlocked, true);
+    assert.equal(escapeOut.hasFetch, 'undefined');
+    assert.equal(fs.statSync(path.join(tmpDir, 'wjf-state.json')).mode & 0o777, 0o600);
+
+    const loopRes = await runEdgeFunction('infinite-loop', {});
+    assert.equal(loopRes.status, 500);
+    assert.ok(loopRes.error?.includes('timed out'));
+
+    // 4. MCP full_authority / public URL locks requireToken ON
+    const adminToken = signToken(
+      { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin' },
+      3600
+    );
+    const fullAuthRes = await adminMcpPost(
+      new NextRequest('http://localhost:3000/api/admin/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ mode: 'full_authority', requireToken: false }),
+      })
+    );
+    assert.equal(fullAuthRes.status, 400);
+
+    const enableFullRes = await adminMcpPost(
+      new NextRequest('http://localhost:3000/api/admin/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ mode: 'full_authority' }),
+      })
+    );
+    assert.equal(enableFullRes.status, 200);
+    const enableFullJson = (await enableFullRes.json()) as {
+      mcp: { mode: string; requireToken: boolean };
+    };
+    assert.equal(enableFullJson.mcp.mode, 'full_authority');
+    assert.equal(enableFullJson.mcp.requireToken, true);
+  } finally {
+    resetInMemoryState();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
+    else delete process.env.WJF_DATA_DIR;
+    if (prevSecret !== undefined) process.env.GEMINI_API_KEY = prevSecret;
+    else delete process.env.GEMINI_API_KEY;
   }
 });

@@ -1,6 +1,142 @@
-import vm from 'node:vm';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { getState, recordAnalytics, saveState } from './store';
+
+const SANDBOX_BOOTSTRAP = `'use strict';
+const chunks = [];
+process.stdin.on('data', (c) => chunks.push(c));
+process.stdin.on('end', async () => {
+  const emit = (payload) => {
+    process.stdout.write('__WJF_FN_RES__:' + JSON.stringify(payload) + '\\n');
+  };
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const code = String(parsed.code ?? '');
+    const input = parsed.input;
+    const context = parsed.context;
+    try { delete globalThis.fetch; } catch {}
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    const fn = new AsyncFunction(
+      'input',
+      'context',
+      'process',
+      'require',
+      'module',
+      'exports',
+      'global',
+      'globalThis',
+      'Buffer',
+      'fetch',
+      code
+    );
+    const result = await fn(
+      input,
+      context,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined
+    );
+    emit({ ok: true, result: result === undefined ? null : result });
+  } catch (err) {
+    emit({ ok: false, error: err && err.message ? String(err.message) : 'Execution error' });
+  }
+});`;
+
+function runIsolatedSubprocess(
+  code: string,
+  input: unknown,
+  contextData: unknown,
+  timeoutMs: number
+): Promise<unknown> {
+  const majorNode = Number(process.versions.node.split('.')[0]) || 20;
+  const permFlag = majorNode >= 22 ? '--permission' : '--experimental-permission';
+  const clampedTimeout = Math.min(Math.max(Number(timeoutMs) || 1500, 100), 10_000);
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+
+    const child = spawn(
+      process.execPath,
+      [permFlag, '--max-old-space-size=64', '-e', SANDBOX_BOOTSTRAP],
+      {
+        env: {} as NodeJS.ProcessEnv,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      }
+    );
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore already-exited child
+      }
+    }, clampedTimeout);
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (stdout.length < 262_144) {
+        stdout += chunk.toString('utf8');
+      }
+    });
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 16_384) {
+        stderr += chunk.toString('utf8');
+      }
+    });
+
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+
+    child.on('close', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+
+      if (timedOut) {
+        reject(new Error(`Execution timed out after ${clampedTimeout}ms`));
+        return;
+      }
+
+      const marker = '__WJF_FN_RES__:';
+      const lines = stdout.split(/\r?\n/);
+      const resultLine = [...lines].reverse().find((line) => line.startsWith(marker));
+      if (!resultLine) {
+        reject(new Error(stderr.trim() || 'Edge function process exited without returning a result'));
+        return;
+      }
+
+      try {
+        const parsed = JSON.parse(resultLine.slice(marker.length)) as {
+          ok: boolean;
+          result?: unknown;
+          error?: string;
+        };
+        if (!parsed.ok) {
+          reject(new Error(parsed.error || 'Execution error'));
+          return;
+        }
+        resolve(parsed.result ?? null);
+      } catch {
+        reject(new Error('Edge function returned invalid JSON payload'));
+      }
+    });
+
+    child.stdin?.end(JSON.stringify({ code, input, context: contextData }));
+  });
+}
 
 export async function runEdgeFunction(
   slug: string,
@@ -24,32 +160,7 @@ export async function runEdgeFunction(
   };
 
   try {
-    const wrapped = `(async function(input, context) { ${fn.code}\n })`;
-    const script = new vm.Script(wrapped, { filename: `${fn.slug}.js` });
-    const sandbox = {
-      JSON,
-      Math,
-      Date,
-      Array,
-      Object,
-      String,
-      Number,
-      Boolean,
-      RegExp,
-      Promise,
-    };
-    const ctx = vm.createContext(sandbox);
-    const compiled = script.runInContext(ctx, { timeout: fn.timeoutMs }) as (
-      inp: unknown,
-      c: typeof contextData
-    ) => Promise<unknown>;
-
-    const output = await Promise.race([
-      compiled(input, contextData),
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`Execution timed out after ${fn.timeoutMs}ms`)), fn.timeoutMs)
-      ),
-    ]);
+    const output = await runIsolatedSubprocess(fn.code, input, contextData, fn.timeoutMs);
 
     const durationMs = Math.max(1, Date.now() - start);
     fn.invocations += 1;

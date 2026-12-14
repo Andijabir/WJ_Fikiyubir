@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateAdmin } from '@/lib/wjf/auth';
 import { sanitizeIdentifier } from '@/lib/wjf/crypto';
@@ -195,8 +196,11 @@ export async function POST(req: NextRequest) {
 
     const pool = getPostgresPool();
     if (pool && body.target === 'postgresql') {
+      let client: PoolClient | null = null;
       try {
-        const result = await pool.query(query);
+        client = await pool.connect();
+        await client.query('SET statement_timeout = 5000');
+        const result = await client.query(query);
         const columns = result.fields.map((f) => f.name);
         return NextResponse.json({
           ok: true,
@@ -211,6 +215,11 @@ export async function POST(req: NextRequest) {
           { error: err instanceof Error ? err.message : 'PostgreSQL query error' },
           { status: 400 }
         );
+      } finally {
+        if (client) {
+          await client.query('RESET statement_timeout').catch(() => {});
+          client.release();
+        }
       }
     }
 
