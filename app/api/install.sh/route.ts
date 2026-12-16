@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { NextRequest, NextResponse } from 'next/server';
 
 function isValidHttpsRepoUrl(value: string): boolean {
   if (!/^https:\/\/[a-zA-Z0-9.-]+(\/[a-zA-Z0-9._-]+)+(\.git)?$/.test(value)) {
@@ -77,11 +78,25 @@ export async function GET(req: NextRequest) {
     rendered = rendered.replace('ACTION="install"', () => 'ACTION="uninstall"');
   }
 
+  const sha256 = crypto.createHash('sha256').update(rendered, 'utf8').digest('hex');
+
+  if (req.nextUrl.searchParams.get('format') === 'sha256') {
+    return new NextResponse(`${sha256}  install.sh\n`, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Wjf-Script-Sha256': sha256,
+      },
+    });
+  }
+
   return new NextResponse(rendered, {
     status: 200,
     headers: {
       'Content-Type': 'text/x-shellscript; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Wjf-Script-Sha256': sha256,
     },
   });
 }

@@ -3,6 +3,7 @@ import { authenticateApiKey } from '@/lib/wjf/auth';
 import { isSafeExternalUrl } from '@/lib/wjf/crypto';
 import { runEdgeFunction } from '@/lib/wjf/function-runner';
 import { checkRateLimit, getClientIp } from '@/lib/wjf/rate-limit';
+import { safeExternalFetch } from '@/lib/wjf/ssrf';
 import { getState, recordAnalytics } from '@/lib/wjf/store';
 
 async function handleGateway(
@@ -90,14 +91,10 @@ async function handleGateway(
   }
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const upstreamRes = await fetch(route.targetValue, {
+    const upstreamRes = await safeExternalFetch(route.targetValue, {
       method,
-      signal: controller.signal,
+      timeoutMs: 5000,
     });
-    clearTimeout(timer);
-    const text = await upstreamRes.text();
     recordAnalytics({
       method,
       path: `/api/v1/gw${incomingPath}`,
@@ -105,9 +102,9 @@ async function handleGateway(
       latencyMs: Math.max(1, Date.now() - start),
       source: 'gateway',
     });
-    return new NextResponse(text, {
+    return new NextResponse(upstreamRes.body, {
       status: upstreamRes.status,
-      headers: { 'Content-Type': upstreamRes.headers.get('content-type') || 'application/json' },
+      headers: { 'Content-Type': upstreamRes.headers['content-type'] || 'application/json' },
     });
   } catch (err) {
     return NextResponse.json(

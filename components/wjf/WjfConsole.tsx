@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
@@ -17,7 +18,6 @@ import {
   Menu,
   Network,
   RefreshCw,
-  Server,
   ShieldCheck,
   Terminal as TerminalIcon,
   Users,
@@ -204,9 +204,16 @@ export default function WjfConsole({
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200 w-64">
-      <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+      <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between">
         <div className="flex items-center gap-2 min-w-0">
-          <Server className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+          <Image
+            src="/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg"
+            alt="WJ_Fikiyubir logo"
+            width={24}
+            height={24}
+            referrerPolicy="no-referrer"
+            className="w-6 h-6 rounded border border-slate-200 object-cover shrink-0"
+          />
           <span className="font-display text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap">
             WJ_Fikiyubir
           </span>

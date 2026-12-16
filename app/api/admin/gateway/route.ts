@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateAdmin } from '@/lib/wjf/auth';
 import { isSafeExternalUrl } from '@/lib/wjf/crypto';
+import { resolveAndValidateExternalUrl } from '@/lib/wjf/ssrf';
 import { getState, saveState } from '@/lib/wjf/store';
 
 export async function POST(req: NextRequest) {
@@ -34,6 +35,14 @@ export async function POST(req: NextRequest) {
       const urlCheck = isSafeExternalUrl(targetValue);
       if (!urlCheck.ok) {
         return NextResponse.json({ error: urlCheck.reason }, { status: 400 });
+      }
+      try {
+        await resolveAndValidateExternalUrl(targetValue);
+      } catch (err) {
+        return NextResponse.json(
+          { error: err instanceof Error ? err.message : 'Unsafe upstream URL' },
+          { status: 400 }
+        );
       }
     }
 

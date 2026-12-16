@@ -156,6 +156,20 @@ export async function POST(req: NextRequest) {
   }
 
   const previousMode = state.mcp.mode;
+  if (
+    nextMode === 'full_authority' &&
+    previousMode !== 'full_authority' &&
+    String(body.confirmFullAuthority ?? '').trim() !== 'ENABLE FULL AUTHORITY'
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Switching to Full Authority requires explicit confirmation (confirmFullAuthority: "ENABLE FULL AUTHORITY") due to prompt-injection risks.',
+      },
+      { status: 400 }
+    );
+  }
+
   const tunnelRunning = getTunnelStatus().status === 'running';
   const mustRequireToken =
     nextMode === 'full_authority' || Boolean(nextPublicBaseUrl) || tunnelRunning;

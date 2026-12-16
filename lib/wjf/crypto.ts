@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import type { ApiKeyScope } from './types';
 
@@ -176,17 +177,61 @@ export function resolveSafePath(baseDir: string, ...segments: string[]): string 
   return target;
 }
 
-function isPrivateIpv4(host: string): boolean {
-  const parts = host.split('.').map((n) => Number(n));
+function isBlockedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((n) => Number(n));
   if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
-    return false;
+    return true;
   }
-  const [a, b] = parts;
-  if (a === 10 || a === 127 || a === 0) return true;
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && c === 0) return true;
+  if (a === 192 && b === 0 && c === 2) return true;
   if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+export function isBlockedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  const family = net.isIP(ip);
+  if (family === 4) {
+    return isBlockedIpv4(ip);
+  }
+  if (family !== 6) {
+    return true;
+  }
+
+  if (ip === '::' || ip === '::1' || ip === '0:0:0:0:0:0:0:0' || ip === '0:0:0:0:0:0:0:1') {
+    return true;
+  }
+
+  // Dotted IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:169.254.169.254)
+  const v4Dotted = ip.match(/^(?:::ffff:|0:0:0:0:0:ffff:)(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4Dotted) {
+    return isBlockedIpv4(v4Dotted[1]);
+  }
+
+  // Normalized hex IPv4-mapped IPv6 (e.g. ::ffff:7f00:1 or ::ffff:a9fe:a9fe)
+  const v4Hex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (v4Hex) {
+    const hi = parseInt(v4Hex[1], 16);
+    const lo = parseInt(v4Hex[2], 16);
+    const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isBlockedIpv4(v4);
+  }
+
+  // Unique local IPv6 (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
+  const firstWordHex = ip.split(':')[0] || '0';
+  const firstWord = parseInt(firstWordHex, 16);
+  if (!Number.isNaN(firstWord)) {
+    if ((firstWord & 0xfe00) === 0xfc00) return true;
+    if ((firstWord & 0xffc0) === 0xfe80) return true;
+    if ((firstWord & 0xff00) === 0xff00) return true;
+  }
   return false;
 }
 
@@ -202,22 +247,25 @@ export function isSafeExternalUrl(rawUrl: string): { ok: boolean; reason?: strin
     return { ok: false, reason: 'Only http:// and https:// schemes are allowed' };
   }
 
-  const host = parsed.hostname.toLowerCase();
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host === '::1' ||
-    host === '[::1]' ||
-    host.startsWith('fc') ||
-    host.startsWith('fd') ||
-    host.startsWith('fe80:')
-  ) {
-    return { ok: false, reason: 'Loopback and local network hosts are blocked' };
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: 'Embedded URL credentials are not allowed' };
   }
 
-  if (isPrivateIpv4(host)) {
-    return { ok: false, reason: 'Private and link-local IPv4 ranges are blocked' };
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host === 'metadata' ||
+    host === 'metadata.google.internal' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return { ok: false, reason: 'Loopback, metadata, and local network hosts are blocked' };
+  }
+
+  if (net.isIP(host) && isBlockedIp(host)) {
+    return { ok: false, reason: 'Private, loopback, and link-local IP ranges are blocked' };
   }
 
   return { ok: true };

@@ -1,7 +1,8 @@
 'use client';
 
+import Image from 'next/image';
 import { useState } from 'react';
-import { ArrowRight, Check, Copy, KeyRound, Server, ShieldAlert } from 'lucide-react';
+import { ArrowRight, Check, Copy, KeyRound, ShieldAlert } from 'lucide-react';
 import { copyTextSafely } from '@/lib/wjf/clipboard';
 import { WJF_LICENSE_NAME } from '@/lib/wjf/license';
 import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
@@ -40,7 +41,14 @@ export default function OnboardingGate({
       <div className="max-w-2xl w-full mx-auto my-auto space-y-6">
         <div>
           <div className="flex items-center gap-2.5 text-slate-900 mb-2">
-            <Server className="w-5 h-5 text-teal-700" aria-hidden="true" />
+            <Image
+              src="/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg"
+              alt="WJ_Fikiyubir logo"
+              width={28}
+              height={28}
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded border border-slate-200 object-cover shrink-0"
+            />
             <span className="font-display text-lg font-bold tracking-tight">
               WJ_Fikiyubir
             </span>

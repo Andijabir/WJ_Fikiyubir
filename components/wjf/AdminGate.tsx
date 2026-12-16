@@ -1,7 +1,8 @@
 'use client';
 
+import Image from 'next/image';
 import { useState, type FormEvent } from 'react';
-import { Check, Copy, Eye, EyeOff, Lock, Server, ShieldCheck, Terminal } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Lock, ShieldCheck, Terminal } from 'lucide-react';
 import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME, WJF_LICENSE_TEXT } from '@/lib/wjf/license';
 import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 
@@ -111,7 +112,14 @@ export default function AdminGate({
       <div className="max-w-lg w-full mx-auto my-auto">
         <div className="mb-8">
           <div className="flex items-center gap-2.5 text-slate-900 mb-2">
-            <Server className="w-5 h-5 text-teal-700" aria-hidden="true" />
+            <Image
+              src="/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg"
+              alt="WJ_Fikiyubir logo"
+              width={28}
+              height={28}
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded border border-slate-200 object-cover shrink-0"
+            />
             <span className="font-display text-lg font-bold tracking-tight">
               WJ_Fikiyubir
             </span>

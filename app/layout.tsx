@@ -24,17 +24,23 @@ export const metadata: Metadata = {
   title: 'WJ_Fikiyubir (WJF) — Self-Hosted BaaS Console',
   description:
     'Self-hosted Backend-as-a-Service with PostgreSQL, object storage, auth, functions, gateway routing, MCP bridge, terminal, and server monitoring.',
+  icons: {
+    icon: '/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg',
+    apple: '/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg',
+  },
   openGraph: {
     title: 'WJ_Fikiyubir (WJF) — Self-Hosted BaaS Console',
     description:
       'Self-hosted Backend-as-a-Service with PostgreSQL, object storage, auth, functions, gateway routing, MCP bridge, terminal, and server monitoring.',
     type: 'website',
+    images: ['/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg'],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'WJ_Fikiyubir (WJF) — Self-Hosted BaaS Console',
     description:
       'Self-hosted Backend-as-a-Service with PostgreSQL, object storage, auth, functions, gateway routing, MCP bridge, terminal, and server monitoring.',
+    images: ['/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg'],
   },
 };
 

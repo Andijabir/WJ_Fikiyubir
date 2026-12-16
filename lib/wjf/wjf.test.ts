@@ -38,6 +38,7 @@ import {
   getSessionSecret,
   hashApiKey,
   hashPassword,
+  isBlockedIp,
   isSafeExternalUrl,
   resetSessionSecret,
   resolveSafePath,
@@ -46,6 +47,7 @@ import {
   verifyPassword,
   verifyToken,
 } from './crypto';
+import { resolveAndValidateExternalUrl, safeExternalFetch } from './ssrf';
 import { assertSafeSql, executeEmbeddedSql, exportToPostgresSql } from './sql-engine';
 import { applyRetentionPolicy } from './retention';
 import {
@@ -847,14 +849,17 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.status, 'healthy');
-    assert.equal(healthJson.version, '0.11.0');
+    assert.equal(healthJson.version, '0.12.0');
     assert.equal(healthJson.stage, 'BETA');
 
-    assert.equal(WJF_STUDIO_VERSION, '0.11.0');
+    assert.equal(WJF_STUDIO_VERSION, '0.12.0');
     assert.equal(WJF_RELEASE_STAGE, 'BETA');
-    assert.equal(WJF_VERSION_LABEL, 'v0.11.0 BETA');
+    assert.equal(WJF_VERSION_LABEL, 'v0.12.0 BETA');
     assert.equal(WJF_LICENSE_NAME, 'Contribute-Back License (CBL-1.0)');
     const normalizedLicense = WJF_LICENSE_TEXT.replace(/\s+/g, ' ');
+    assert.ok(normalizedLicense.includes('Copyright (c) 2026 Andi Jabir (workandi000@gmail.com)'));
+    assert.ok(!normalizedLicense.includes('[Your Name or Organization]'));
+    assert.ok(normalizedLicense.includes('DEFINITIONS & CARVE-OUTS'));
     assert.ok(normalizedLicense.includes('TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW'));
     assert.ok(normalizedLicense.includes('DATA LOSS, SECURITY BREACHES'));
 
@@ -863,9 +868,15 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     const securityDisk = fs.readFileSync(path.join(repoRoot, 'SECURITY.md'), 'utf8');
     const readmeDisk = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
     assert.ok(licenseDisk.includes('Contribute-Back License (CBL-1.0)'));
+    assert.ok(licenseDisk.includes('Andi Jabir (workandi000@gmail.com)'));
+    assert.ok(licenseDisk.includes('DEFINITIONS & CARVE-OUTS'));
+    assert.ok(licenseDisk.includes('Carve-out: Independent client applications'));
     assert.ok(securityDisk.includes(WJF_AUDIT_NOTICE));
+    assert.ok(securityDisk.includes('workandi000@gmail.com'));
     assert.ok(securityDisk.includes('72 hours'));
-    assert.ok(readmeDisk.includes('v0.11.0 BETA'));
+    assert.ok(readmeDisk.includes('v0.12.0 BETA'));
+    assert.ok(readmeDisk.includes('workandi000@gmail.com'));
+    assert.ok(readmeDisk.includes('Why WJF vs. PocketBase / Supabase'));
     assert.ok(readmeDisk.toLowerCase().includes('indefinite beta'));
     assert.ok(readmeDisk.toLowerCase().includes(WJF_AUDIT_NOTICE.toLowerCase()));
 
@@ -1004,11 +1015,23 @@ test('quote-aware SQL lexer, subprocess --permission edge isolation, gitignore h
     assert.equal(loopRes.status, 500);
     assert.ok(loopRes.error?.includes('timed out'));
 
-    // 4. MCP full_authority / public URL locks requireToken ON
+    // 4. MCP full_authority requires explicit confirmation phrase and locks requireToken ON
     const adminToken = signToken(
       { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin' },
       3600
     );
+    const missingPhraseRes = await adminMcpPost(
+      new NextRequest('http://localhost:3000/api/admin/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ mode: 'full_authority' }),
+      })
+    );
+    assert.equal(missingPhraseRes.status, 400);
+
     const fullAuthRes = await adminMcpPost(
       new NextRequest('http://localhost:3000/api/admin/mcp', {
         method: 'POST',
@@ -1016,7 +1039,11 @@ test('quote-aware SQL lexer, subprocess --permission edge isolation, gitignore h
           'content-type': 'application/json',
           authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({ mode: 'full_authority', requireToken: false }),
+        body: JSON.stringify({
+          mode: 'full_authority',
+          confirmFullAuthority: 'ENABLE FULL AUTHORITY',
+          requireToken: false,
+        }),
       })
     );
     assert.equal(fullAuthRes.status, 400);
@@ -1028,7 +1055,10 @@ test('quote-aware SQL lexer, subprocess --permission edge isolation, gitignore h
           'content-type': 'application/json',
           authorization: `Bearer ${adminToken}`,
         },
-        body: JSON.stringify({ mode: 'full_authority' }),
+        body: JSON.stringify({
+          mode: 'full_authority',
+          confirmFullAuthority: 'ENABLE FULL AUTHORITY',
+        }),
       })
     );
     assert.equal(enableFullRes.status, 200);
@@ -1242,4 +1272,54 @@ test('edge egress blocking, install.sh validation, MCP-only tunnel proxy, and HM
     if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
     else delete process.env.WJF_DATA_DIR;
   }
+});
+
+test('SSRF guards reject IPv6, IPv4-mapped, metadata, and embedded credentials, and install.sh publishes SHA-256', async () => {
+  // Blocked IP ranges & IPv4-mapped IPv6 bypasses
+  assert.equal(isBlockedIp('::1'), true);
+  assert.equal(isBlockedIp('::ffff:127.0.0.1'), true);
+  assert.equal(isBlockedIp('::ffff:7f00:1'), true);
+  assert.equal(isBlockedIp('::ffff:169.254.169.254'), true);
+  assert.equal(isBlockedIp('::ffff:a9fe:a9fe'), true);
+  assert.equal(isBlockedIp('fc00::1'), true);
+  assert.equal(isBlockedIp('fe80::1'), true);
+  assert.equal(isBlockedIp('100.64.0.1'), true);
+  assert.equal(isBlockedIp('1.1.1.1'), false);
+  assert.equal(isBlockedIp('2606:4700:4700::1111'), false);
+
+  // URL validator rejects obfuscated hosts, metadata endpoints, credentials, and IPv6 loopback
+  assert.equal(isSafeExternalUrl('http://[::1]/admin').ok, false);
+  assert.equal(isSafeExternalUrl('http://[::ffff:127.0.0.1]/').ok, false);
+  assert.equal(isSafeExternalUrl('http://[::ffff:169.254.169.254]/latest/meta-data/').ok, false);
+  assert.equal(isSafeExternalUrl('http://0x7f000001/').ok, false);
+  assert.equal(isSafeExternalUrl('http://metadata.google.internal/computeMetadata/v1/').ok, false);
+  assert.equal(isSafeExternalUrl('https://user:pass@example.com/webhook').ok, false);
+  assert.equal(isSafeExternalUrl('https://1.1.1.1/dns-query').ok, true);
+
+  await assert.rejects(() =>
+    resolveAndValidateExternalUrl('http://metadata.google.internal/computeMetadata/v1/')
+  );
+  await assert.rejects(() =>
+    safeExternalFetch('http://[::ffff:169.254.169.254]/latest/meta-data/')
+  );
+  await assert.rejects(() => safeExternalFetch('http://127.0.0.1:3000/api/v1/health'));
+
+  // install.sh SHA-256 header matches ?format=sha256 output
+  const scriptRes = await installShGet(
+    new NextRequest(
+      'http://localhost:3000/api/install.sh?repo=https://github.com/Andijabir/WJ_Fikiyubir.git&branch=main'
+    )
+  );
+  assert.equal(scriptRes.status, 200);
+  const headerHash = scriptRes.headers.get('X-Wjf-Script-Sha256');
+  assert.ok(headerHash && /^[a-f0-9]{64}$/.test(headerHash));
+
+  const shaRes = await installShGet(
+    new NextRequest(
+      'http://localhost:3000/api/install.sh?repo=https://github.com/Andijabir/WJ_Fikiyubir.git&branch=main&format=sha256'
+    )
+  );
+  assert.equal(shaRes.status, 200);
+  const shaText = (await shaRes.text()).trim();
+  assert.equal(shaText, `${headerHash}  install.sh`);
 });

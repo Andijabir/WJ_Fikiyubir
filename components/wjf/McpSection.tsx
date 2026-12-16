@@ -139,6 +139,11 @@ export default function McpSection({
     'modes'
   );
   const [expandedProposalIds, setExpandedProposalIds] = useState<Record<string, boolean>>({});
+  const [showFullAuthGate, setShowFullAuthGate] = useState(false);
+  const [fullAuthAck, setFullAuthAck] = useState(false);
+  const [fullAuthPhrase, setFullAuthPhrase] = useState('');
+  const [fullAuthError, setFullAuthError] = useState<string | null>(null);
+  const [fullAuthBusy, setFullAuthBusy] = useState(false);
 
   const fallbackOrigin = origin || 'http://localhost:3000';
   const effectiveOrigin = data.mcp.publicBaseUrl || fallbackOrigin;
@@ -274,7 +279,44 @@ export default function McpSection({
   }
 
   async function handleSelectMode(mode: McpMode) {
+    if (mode === 'full_authority' && data.mcp.mode !== 'full_authority') {
+      setFullAuthAck(false);
+      setFullAuthPhrase('');
+      setFullAuthError(null);
+      setShowFullAuthGate(true);
+      return;
+    }
+    setShowFullAuthGate(false);
     await onAdminAction('/api/admin/mcp', { mode });
+  }
+
+  async function handleConfirmFullAuthority(e: FormEvent) {
+    e.preventDefault();
+    if (!fullAuthAck) {
+      setFullAuthError('Confirm that you understand the prompt-injection risks.');
+      return;
+    }
+    if (fullAuthPhrase.trim() !== 'ENABLE FULL AUTHORITY') {
+      setFullAuthError('Type ENABLE FULL AUTHORITY exactly to continue.');
+      return;
+    }
+    setFullAuthBusy(true);
+    setFullAuthError(null);
+    try {
+      const ok = await onAdminAction('/api/admin/mcp', {
+        mode: 'full_authority',
+        confirmFullAuthority: 'ENABLE FULL AUTHORITY',
+      });
+      if (ok) {
+        setShowFullAuthGate(false);
+        setFullAuthAck(false);
+        setFullAuthPhrase('');
+      } else {
+        setFullAuthError('Failed to enable Full Authority mode.');
+      }
+    } finally {
+      setFullAuthBusy(false);
+    }
   }
 
   async function handlePullResponse(e: FormEvent) {
@@ -549,6 +591,76 @@ export default function McpSection({
             );
           })}
         </div>
+
+        {showFullAuthGate && data.mcp.mode !== 'full_authority' && (
+          <form
+            onSubmit={handleConfirmFullAuthority}
+            role="dialog"
+            aria-labelledby="full-auth-gate-title"
+            className="border border-amber-300 bg-amber-50 rounded-lg p-4 space-y-3"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <h3 id="full-auth-gate-title" className="font-display text-sm font-bold text-amber-950">
+                  Confirm Full Authority Activation
+                </h3>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  <strong>Read &amp; Propose</strong> is the recommended default. In <strong>Full Authority</strong> mode, an authenticated agent can immediately run SQL, deploy functions, and delete storage objects—untrusted data read by an agent could trigger prompt injection. Token authentication will be locked ON.
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 text-xs text-amber-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={fullAuthAck}
+                onChange={(e) => setFullAuthAck(e.target.checked)}
+                className="mt-0.5 rounded border-amber-400 text-amber-700"
+              />
+              <span>
+                I understand prompt-injection risks and only enable Full Authority for trusted, monitored workflows.
+              </span>
+            </label>
+
+            <div>
+              <label htmlFor="wjf-full-auth-phrase" className="block text-xs font-medium text-amber-950 mb-1">
+                Type <span className="font-mono font-bold">ENABLE FULL AUTHORITY</span> to unlock
+              </label>
+              <input
+                id="wjf-full-auth-phrase"
+                type="text"
+                value={fullAuthPhrase}
+                onChange={(e) => setFullAuthPhrase(e.target.value)}
+                placeholder="ENABLE FULL AUTHORITY"
+                className="w-full max-w-xs px-3 py-1.5 text-xs font-mono bg-white border border-amber-300 rounded-md"
+              />
+            </div>
+
+            {fullAuthError && (
+              <div role="alert" className="text-xs text-red-700 font-medium">
+                {fullAuthError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={fullAuthBusy}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-amber-800 hover:bg-amber-900 disabled:bg-slate-300 rounded-md"
+              >
+                {fullAuthBusy ? 'Enabling...' : 'Confirm & Enable Full Authority'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowFullAuthGate(false)}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
 
         {data.mcp.mode === 'full_authority' && (
           <div

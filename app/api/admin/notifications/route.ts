@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateAdmin } from '@/lib/wjf/auth';
 import { isSafeExternalUrl } from '@/lib/wjf/crypto';
+import { resolveAndValidateExternalUrl, safeExternalFetch } from '@/lib/wjf/ssrf';
 import { getState, saveState } from '@/lib/wjf/store';
 
 export async function POST(req: NextRequest) {
@@ -32,6 +33,14 @@ export async function POST(req: NextRequest) {
     const urlCheck = isSafeExternalUrl(targetUrl);
     if (!urlCheck.ok) {
       return NextResponse.json({ error: urlCheck.reason }, { status: 400 });
+    }
+    try {
+      await resolveAndValidateExternalUrl(targetUrl);
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Unsafe webhook target URL' },
+        { status: 400 }
+      );
     }
 
     const rawEvent = String(body.event ?? 'error.spike');
@@ -78,9 +87,7 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch(wh.targetUrl, {
+      const res = await safeExternalFetch(wh.targetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -89,9 +96,8 @@ export async function POST(req: NextRequest) {
           test: true,
           timestamp: new Date().toISOString(),
         }),
-        signal: controller.signal,
+        timeoutMs: 4000,
       });
-      clearTimeout(timer);
       wh.lastTriggeredAt = new Date().toISOString();
       saveState(state);
       return NextResponse.json({ ok: true, remoteStatus: res.status });
