@@ -7,8 +7,37 @@ import { resolveSafePath, sanitizeIdentifier } from './crypto';
 
 const globalForStore = globalThis as unknown as {
   __wjfState?: WjfState;
+  __wjfStateFile?: string;
+  __wjfStateMtimeMs?: number;
   __wjfPgPool?: Pool | null;
 };
+
+const HANDSHAKE_ROTATION_MS = 12 * 60 * 60_000;
+
+function createDefaultHandshakeEpoch(nowMs = Date.now()) {
+  return {
+    epochId: 1,
+    secret: crypto.randomBytes(32).toString('hex'),
+    rotatedAt: new Date(nowMs).toISOString(),
+    nextRotationAt: new Date(nowMs + HANDSHAKE_ROTATION_MS).toISOString(),
+    rotationCount: 0,
+  };
+}
+
+export function createDefaultUpdateConfig() {
+  return {
+    mode: 'manual' as const,
+    autoCheck: true,
+    channel: 'beta' as const,
+    repoUrl: 'https://github.com/Andijabir/WJ_Fikiyubir',
+    branch: 'main',
+    lastCheckedAt: null,
+    lastScanError: null,
+    lastKnownLatest: null,
+    lastAppliedVersion: null,
+    history: [],
+  };
+}
 
 export function getDataDir(): string {
   const configured = process.env.WJF_DATA_DIR;
@@ -22,7 +51,7 @@ export function getStorageBaseDir(): string {
   return path.join(getDataDir(), 'storage');
 }
 
-function getStateFilePath(): string {
+export function getStateFilePath(): string {
   return path.join(getDataDir(), 'wjf-state.json');
 }
 
@@ -269,6 +298,7 @@ return {
         manage_retention: true,
       },
     },
+    mcpHandshake: createDefaultHandshakeEpoch(now),
     mcpProposals: [],
     notifications: [
       {
@@ -342,10 +372,11 @@ return {
         ],
       },
     ],
+    updateConfig: createDefaultUpdateConfig(),
   };
 }
 
-function getBackupStateFilePath(): string {
+export function getBackupStateFilePath(): string {
   return path.join(getDataDir(), 'wjf-state.bak.json');
 }
 
@@ -394,11 +425,39 @@ function parseAndMigrateState(raw: string): WjfState {
   if (!Array.isArray(parsed.mcpProposals)) {
     parsed.mcpProposals = [];
   }
+  if (
+    !parsed.mcpHandshake ||
+    typeof parsed.mcpHandshake.secret !== 'string' ||
+    parsed.mcpHandshake.secret.length < 32
+  ) {
+    parsed.mcpHandshake = createDefaultHandshakeEpoch();
+  }
   if (typeof parsed.sessionVersion !== 'number' || parsed.sessionVersion < 1) {
     parsed.sessionVersion = 1;
   }
   if (!Array.isArray(parsed.revokedSessionIds)) {
     parsed.revokedSessionIds = [];
+  }
+  const defaults = createDefaultUpdateConfig();
+  if (!parsed.updateConfig || typeof parsed.updateConfig !== 'object') {
+    parsed.updateConfig = defaults;
+  } else {
+    parsed.updateConfig = {
+      ...defaults,
+      ...parsed.updateConfig,
+      mode: parsed.updateConfig.mode === 'automatic' ? 'automatic' : 'manual',
+      channel: parsed.updateConfig.channel === 'stable' ? 'stable' : 'beta',
+      autoCheck: typeof parsed.updateConfig.autoCheck === 'boolean' ? parsed.updateConfig.autoCheck : true,
+      repoUrl:
+        typeof parsed.updateConfig.repoUrl === 'string' && parsed.updateConfig.repoUrl.trim()
+          ? parsed.updateConfig.repoUrl.trim()
+          : defaults.repoUrl,
+      branch:
+        typeof parsed.updateConfig.branch === 'string' && parsed.updateConfig.branch.trim()
+          ? parsed.updateConfig.branch.trim()
+          : defaults.branch,
+      history: Array.isArray(parsed.updateConfig.history) ? parsed.updateConfig.history : [],
+    };
   }
   return parsed;
 }
@@ -406,8 +465,15 @@ function parseAndMigrateState(raw: string): WjfState {
 export function getState(): WjfState {
   ensureDirectories();
   const filePath = getStateFilePath();
-  if (globalForStore.__wjfState && fs.existsSync(filePath)) {
-    return globalForStore.__wjfState;
+  if (globalForStore.__wjfState && globalForStore.__wjfStateFile === filePath && fs.existsSync(filePath)) {
+    try {
+      const mtimeMs = fs.statSync(filePath).mtimeMs;
+      if (globalForStore.__wjfStateMtimeMs === mtimeMs) {
+        return globalForStore.__wjfState;
+      }
+    } catch {
+      // Fall through to reload state from disk
+    }
   }
   for (const candidate of [filePath, getBackupStateFilePath()]) {
     if (fs.existsSync(candidate)) {
@@ -415,8 +481,11 @@ export function getState(): WjfState {
         const raw = fs.readFileSync(candidate, 'utf8');
         const parsed = parseAndMigrateState(raw);
         globalForStore.__wjfState = parsed;
+        globalForStore.__wjfStateFile = filePath;
         if (candidate !== filePath) {
           saveState(parsed);
+        } else {
+          globalForStore.__wjfStateMtimeMs = fs.statSync(filePath).mtimeMs;
         }
         return parsed;
       } catch {
@@ -433,6 +502,8 @@ export function getState(): WjfState {
 
 export function resetInMemoryState(): void {
   globalForStore.__wjfState = undefined;
+  globalForStore.__wjfStateFile = undefined;
+  globalForStore.__wjfStateMtimeMs = undefined;
 }
 
 export function saveState(state: WjfState): void {
@@ -475,6 +546,12 @@ export function saveState(state: WjfState): void {
     throw err;
   }
   globalForStore.__wjfState = state;
+  globalForStore.__wjfStateFile = filePath;
+  try {
+    globalForStore.__wjfStateMtimeMs = fs.statSync(filePath).mtimeMs;
+  } catch {
+    globalForStore.__wjfStateMtimeMs = Date.now();
+  }
 }
 
 export function recordAnalytics(

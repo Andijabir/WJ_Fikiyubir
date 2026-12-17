@@ -3,7 +3,40 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authenticateAdmin } from '@/lib/wjf/auth';
 import { generateApiKey } from '@/lib/wjf/crypto';
 import { addNotification, getState, saveState } from '@/lib/wjf/store';
-import type { ApiKeyScope } from '@/lib/wjf/types';
+import type { ApiKeyScope, ApiToken } from '@/lib/wjf/types';
+
+function toSafeToken(t: ApiToken) {
+  return {
+    id: t.id,
+    name: t.name,
+    scope: t.scope,
+    prefix: t.prefix,
+    createdAt: t.createdAt,
+    lastUsedAt: t.lastUsedAt,
+    expiresAt: t.expiresAt ?? null,
+    usageCount: t.usageCount ?? 0,
+    lastRotatedAt: t.lastRotatedAt ?? null,
+    note: t.note ?? '',
+    revoked: t.revoked,
+  };
+}
+
+function parseExpiryIso(rawDays: unknown): { ok: true; expiresAt: string | null } | { ok: false; error: string } {
+  if (rawDays === undefined || rawDays === null || rawDays === '' || rawDays === 0 || rawDays === '0') {
+    return { ok: true, expiresAt: null };
+  }
+  const days = Number(rawDays);
+  if (!Number.isFinite(days) || days < 0 || days > 3650) {
+    return { ok: false, error: 'Expiration must be between 0 (never) and 3650 days' };
+  }
+  if (days === 0) {
+    return { ok: true, expiresAt: null };
+  }
+  return {
+    ok: true,
+    expiresAt: new Date(Date.now() + Math.round(days) * 86_400_000).toISOString(),
+  };
+}
 
 export async function POST(req: NextRequest) {
   const admin = authenticateAdmin(req);
@@ -19,8 +52,11 @@ export async function POST(req: NextRequest) {
 
   if (body.action === 'create_token') {
     const name = String(body.name ?? '').trim();
-    if (!name) {
-      return NextResponse.json({ error: 'Token name is required' }, { status: 400 });
+    if (!name || name.length > 80) {
+      return NextResponse.json(
+        { error: 'Token name is required (1 to 80 characters)' },
+        { status: 400 }
+      );
     }
     const rawScope = String(body.scope ?? 'public_anon');
     const scope: ApiKeyScope =
@@ -31,8 +67,14 @@ export async function POST(req: NextRequest) {
         ? rawScope
         : 'public_anon';
 
+    const expiry = parseExpiryIso(body.expiresInDays);
+    if (!expiry.ok) {
+      return NextResponse.json({ error: expiry.error }, { status: 400 });
+    }
+
+    const note = String(body.note ?? '').trim().slice(0, 200);
     const generated = generateApiKey(scope);
-    const tokenRecord = {
+    const tokenRecord: ApiToken = {
       id: `tok_${crypto.randomBytes(5).toString('hex')}`,
       name,
       scope,
@@ -40,6 +82,10 @@ export async function POST(req: NextRequest) {
       keyHash: generated.keyHash,
       createdAt: new Date().toISOString(),
       lastUsedAt: null,
+      expiresAt: expiry.expiresAt,
+      usageCount: 0,
+      lastRotatedAt: null,
+      note: note || undefined,
       revoked: false,
     };
 
@@ -55,15 +101,46 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       rawToken: generated.rawToken,
-      token: {
-        id: tokenRecord.id,
-        name: tokenRecord.name,
-        scope: tokenRecord.scope,
-        prefix: tokenRecord.prefix,
-        createdAt: tokenRecord.createdAt,
-        lastUsedAt: tokenRecord.lastUsedAt,
-        revoked: tokenRecord.revoked,
-      },
+      token: toSafeToken(tokenRecord),
+    });
+  }
+
+  if (body.action === 'rotate_token') {
+    const tok = state.apiTokens.find((t) => t.id === body.tokenId);
+    if (!tok) {
+      return NextResponse.json({ error: 'Token not found' }, { status: 404 });
+    }
+    if (tok.revoked) {
+      return NextResponse.json(
+        { error: 'Revoked tokens cannot be rotated; issue a new token instead.' },
+        { status: 400 }
+      );
+    }
+
+    if (body.expiresInDays !== undefined) {
+      const expiry = parseExpiryIso(body.expiresInDays);
+      if (!expiry.ok) {
+        return NextResponse.json({ error: expiry.error }, { status: 400 });
+      }
+      tok.expiresAt = expiry.expiresAt;
+    }
+
+    const generated = generateApiKey(tok.scope);
+    tok.prefix = generated.prefix;
+    tok.keyHash = generated.keyHash;
+    tok.lastRotatedAt = new Date().toISOString();
+    saveState(state);
+    addNotification({
+      category: 'security',
+      severity: 'info',
+      title: 'API Token Rotated',
+      message: `Rotated ${tok.scope} token "${tok.name}" to prefix ${generated.prefix}... (previous key invalidated).`,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      rawToken: generated.rawToken,
+      token: toSafeToken(tok),
     });
   }
 
@@ -72,6 +149,12 @@ export async function POST(req: NextRequest) {
     if (!tok) return NextResponse.json({ error: 'Token not found' }, { status: 404 });
     tok.revoked = true;
     saveState(state);
+    addNotification({
+      category: 'security',
+      severity: 'warning',
+      title: 'API Token Revoked',
+      message: `Revoked ${tok.scope} token "${tok.name}" (${tok.prefix}...).`,
+    });
     return NextResponse.json({ ok: true });
   }
 

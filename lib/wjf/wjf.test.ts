@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
-import { authenticateAdmin, extractBearerToken } from './auth';
+import { authenticateAdmin, authenticateApiKey, extractBearerToken, isTokenExpired } from './auth';
 import {
   formatSseEvent,
   isAiStudioPreviewOrigin,
@@ -20,11 +20,20 @@ import { GET as mcpDocsGet } from '../../app/api/v1/mcp/docs/route';
 import { GET as healthGet } from '../../app/api/v1/health/route';
 import { GET as installShGet } from '../../app/api/install.sh/route';
 import { POST as adminMcpPost } from '../../app/api/admin/mcp/route';
-import { POST as adminSessionPost } from '../../app/api/admin/session/route';
+import { GET as adminSessionGet, POST as adminSessionPost } from '../../app/api/admin/session/route';
+import { POST as adminTokensPost } from '../../app/api/admin/tokens/route';
+import { GET as adminUpdatesGet, POST as adminUpdatesPost } from '../../app/api/admin/updates/route';
 import { buildWjfMcpDocsMarkdown, WJF_MCP_INITIALIZE_INSTRUCTIONS } from './mcp-docs';
 import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME, WJF_LICENSE_TEXT } from './license';
 import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION, WJF_VERSION_LABEL } from './version';
-import { getState, resetInMemoryState, saveState } from './store';
+import { getState, resetInMemoryState, saveState, saveStorageFile } from './store';
+import {
+  applyWjfUpdate,
+  captureDataIntegritySnapshot,
+  compareSemver,
+  scanForUpdates,
+  verifyDataPreservedAsIs,
+} from './updates';
 import { runEdgeFunction } from './function-runner';
 import {
   extractTryCloudflareUrl,
@@ -58,8 +67,14 @@ import {
   validateCensoredSql,
 } from './mcp-censor';
 import {
+  HANDSHAKE_ROTATION_MS,
   createMcpProposal,
-  launchCommittedProposal,
+  deriveResponseCode,
+  ensureHandshakeEpoch,
+  expireStaleProposals,
+  getSafeHandshakeStatus,
+  lookupChallengeProposal,
+  maybeRotateHandshakeEpoch,
   pullResponseCode,
   submitChallengeResponse,
 } from './mcp-handshake';
@@ -192,7 +207,7 @@ test('embedded SQL engine handles CREATE TABLE, INSERT, SELECT, DELETE and Postg
   assert.equal(state.analytics[0].id, '2');
 });
 
-test('MCP read & propose 3-step challenge-response-commit handshake deploys code only after valid commit code', () => {
+test('MCP read & propose lets user inspect AI code before pulling response code and commits upon valid response submission', () => {
   const state: WjfState = {
     version: 1,
     instanceName: 'WJF',
@@ -251,31 +266,38 @@ test('MCP read & propose 3-step challenge-response-commit handshake deploys code
 
   assert.equal(proposal.challengeCode.length, 6);
   assert.equal(proposal.status, 'awaiting_response');
+  assert.ok(proposal.expiresAt);
   assert.equal(state.functions.length, 0);
 
-  // User pulls response code in WJF dashboard using challenge code
+  // User inspects proposal code using challenge code before pulling response code
+  const inspected = lookupChallengeProposal(state, proposal.challengeCode);
+  assert.equal(inspected.proposal.payload.code, 'return { hello: input.name || "world" };');
+  assert.equal(inspected.proposal.responseCode, null);
+
+  // User approves review and pulls response code in WJF dashboard
   const pulled = pullResponseCode(state, proposal.challengeCode);
   assert.equal(pulled.responseCode.length, 6);
+  assert.ok(proposal.reviewedAt);
 
-  // Wrong response code is rejected
-  assert.throws(() => submitChallengeResponse(state, proposal.challengeCode, 'wrong1'));
+  // Wrong response code is rejected without deploying
+  const wrong = submitChallengeResponse(state, proposal.challengeCode, 'wrong1');
+  assert.equal(wrong.ok, false);
+  if (!wrong.ok) {
+    assert.equal(wrong.remainingAttempts, 4);
+  }
+  assert.equal(state.functions.length, 0);
 
-  // AI submits valid response code and receives commit code
-  const { commitCode } = submitChallengeResponse(
+  // AI submits valid response code and commits reviewed proposal directly to WJF
+  const committed = submitChallengeResponse(
     state,
     proposal.challengeCode,
     pulled.responseCode
   );
-  assert.equal(commitCode.length, 6);
-  assert.equal(proposal.status, 'awaiting_commit');
-  assert.equal(state.functions.length, 0);
-
-  // Wrong commit code is rejected
-  assert.throws(() => launchCommittedProposal(state, proposal.id, 'bad999'));
-
-  // User inputs valid commit code and accepts warning -> launches live
-  const committed = launchCommittedProposal(state, proposal.id, commitCode);
-  assert.equal(committed.status, 'committed');
+  assert.equal(committed.ok, true);
+  if (committed.ok) {
+    assert.equal(committed.proposal.status, 'committed');
+    assert.ok(committed.appliedSummary.includes('ai-greeter'));
+  }
   assert.equal(state.functions.length, 1);
   assert.equal(state.functions[0].slug, 'ai-greeter');
 });
@@ -1322,4 +1344,672 @@ test('SSRF guards reject IPv6, IPv4-mapped, metadata, and embedded credentials, 
   assert.equal(shaRes.status, 200);
   const shaText = (await shaRes.text()).trim();
   assert.equal(shaText, `${headerHash}  install.sh`);
+});
+
+test('API tokens support expiration enforcement, usage tracking, and rotation', async () => {
+  const prevDir = process.env.WJF_DATA_DIR;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wjf-tokens-test-'));
+  process.env.WJF_DATA_DIR = tmpDir;
+  resetInMemoryState();
+
+  try {
+    const adminToken = signToken(
+      { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin' },
+      3600
+    );
+
+    const createRes = await adminTokensPost(
+      new NextRequest('http://localhost:3000/api/admin/tokens', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          action: 'create_token',
+          name: 'agent-client',
+          scope: 'mcp_agent',
+          expiresInDays: 7,
+          note: 'OpenBot automated agent',
+        }),
+      })
+    );
+    assert.equal(createRes.status, 200);
+    const created = (await createRes.json()) as {
+      ok: boolean;
+      rawToken: string;
+      token: { id: string; expiresAt: string | null; usageCount: number; note: string };
+    };
+    assert.equal(created.ok, true);
+    assert.ok(created.rawToken.startsWith('wjf_mcp_'));
+    assert.ok(created.token.expiresAt);
+    assert.equal(created.token.usageCount, 0);
+    assert.equal(created.token.note, 'OpenBot automated agent');
+
+    // First API key auth increments usageCount and sets lastUsedAt
+    const auth1 = authenticateApiKey(
+      new NextRequest('http://localhost:3000/api/v1/mcp', {
+        headers: { authorization: `Bearer ${created.rawToken}` },
+      }),
+      ['mcp_agent']
+    );
+    assert.equal(auth1.ok, true);
+    if (auth1.ok && auth1.token) {
+      assert.equal(auth1.token.usageCount, 1);
+      assert.ok(auth1.token.lastUsedAt);
+    }
+
+    // Rotate token invalidates old secret and issues a working new secret
+    const rotateRes = await adminTokensPost(
+      new NextRequest('http://localhost:3000/api/admin/tokens', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          action: 'rotate_token',
+          tokenId: created.token.id,
+        }),
+      })
+    );
+    assert.equal(rotateRes.status, 200);
+    const rotated = (await rotateRes.json()) as {
+      ok: boolean;
+      rawToken: string;
+      token: { lastRotatedAt: string | null };
+    };
+    assert.notEqual(rotated.rawToken, created.rawToken);
+    assert.ok(rotated.token.lastRotatedAt);
+
+    const oldAuth = authenticateApiKey(
+      new NextRequest('http://localhost:3000/api/v1/mcp', {
+        headers: { authorization: `Bearer ${created.rawToken}` },
+      }),
+      ['mcp_agent']
+    );
+    assert.equal(oldAuth.ok, false);
+
+    const newAuth = authenticateApiKey(
+      new NextRequest('http://localhost:3000/api/v1/mcp', {
+        headers: { authorization: `Bearer ${rotated.rawToken}` },
+      }),
+      ['mcp_agent']
+    );
+    assert.equal(newAuth.ok, true);
+    if (newAuth.ok && newAuth.token) {
+      assert.equal(newAuth.token.usageCount, 2);
+    }
+
+    // Expired token is rejected cleanly
+    const state = getState();
+    const targetTok = state.apiTokens.find((t) => t.id === created.token.id);
+    assert.ok(targetTok);
+    targetTok.expiresAt = new Date(Date.now() - 60_000).toISOString();
+    saveState(state);
+    assert.equal(isTokenExpired(targetTok), true);
+
+    const expiredAuth = authenticateApiKey(
+      new NextRequest('http://localhost:3000/api/v1/mcp', {
+        headers: { authorization: `Bearer ${rotated.rawToken}` },
+      }),
+      ['mcp_agent']
+    );
+    assert.equal(expiredAuth.ok, false);
+    if (!expiredAuth.ok) {
+      assert.ok(expiredAuth.error.includes('expired'));
+    }
+  } finally {
+    resetInMemoryState();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
+    else delete process.env.WJF_DATA_DIR;
+  }
+});
+
+test('MCP read_propose locks proposals after 5 bad guesses and expires overdue proposals', () => {
+  const state = getState();
+  resetInMemoryState();
+  const cleanState = getState();
+
+  // Unsafe SQL fails immediately when proposed
+  assert.throws(() =>
+    createMcpProposal(cleanState, {
+      kind: 'sql',
+      title: 'Unsafe query',
+      payload: { sql: 'SELECT * FROM posts; DROP TABLE posts' },
+    })
+  );
+
+  // Proposal 1: 5 invalid response guesses lock & reject
+  const p1 = createMcpProposal(cleanState, {
+    kind: 'sql',
+    title: 'Create audit_logs',
+    payload: { sql: 'CREATE TABLE audit_logs (event text NOT NULL)' },
+  });
+  const pulled1 = pullResponseCode(cleanState, p1.challengeCode);
+  for (let i = 1; i <= 4; i += 1) {
+    const bad = submitChallengeResponse(cleanState, p1.challengeCode, 'zzzzzz');
+    assert.equal(bad.ok, false);
+    if (!bad.ok) {
+      assert.equal(bad.locked, false);
+      assert.equal(bad.remainingAttempts, 5 - i);
+    }
+  }
+  const fifth = submitChallengeResponse(cleanState, p1.challengeCode, 'zzzzzz');
+  assert.equal(fifth.ok, false);
+  if (!fifth.ok) {
+    assert.equal(fifth.locked, true);
+    assert.equal(fifth.remainingAttempts, 0);
+  }
+  assert.equal(p1.status, 'rejected');
+
+  // Even the real response code fails once locked
+  const afterLock = submitChallengeResponse(cleanState, p1.challengeCode, pulled1.responseCode);
+  assert.equal(afterLock.ok, false);
+
+  // Proposal 2: Overdue proposal transitions to expired
+  const p2 = createMcpProposal(cleanState, {
+    kind: 'sql',
+    title: 'Create expired_tbl',
+    payload: { sql: 'CREATE TABLE expired_tbl (name text NOT NULL)' },
+  });
+  p2.expiresAt = new Date(Date.now() - 1000).toISOString();
+  assert.equal(expireStaleProposals(cleanState), true);
+  assert.equal(p2.status, 'expired');
+  assert.throws(() => pullResponseCode(cleanState, p2.challengeCode));
+  const expiredSubmit = submitChallengeResponse(cleanState, p2.challengeCode, 'abc123');
+  assert.equal(expiredSubmit.ok, false);
+  assert.equal(state.tables.some((t) => t.name === 'expired_tbl'), false);
+  resetInMemoryState();
+});
+
+test('MCP 12-hour handshake secret rotates only when no code payload is active and changes derived response codes', () => {
+  const prevDir = process.env.WJF_DATA_DIR;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wjf-rotation-test-'));
+  process.env.WJF_DATA_DIR = tmpDir;
+  resetInMemoryState();
+
+  try {
+    const state = getState();
+    const realNow = Date.now();
+    // Next 12h rotation falls 10 seconds after realNow (within the proposal's 15-minute TTL)
+    const baseTime = realNow - HANDSHAKE_ROTATION_MS + 10_000;
+    state.mcpHandshake = undefined;
+    const init = ensureHandshakeEpoch(state, baseTime);
+    assert.equal(init.changed, true);
+    assert.equal(init.epoch.epochId, 1);
+
+    // Response code is always 6 lowercase alphanumeric chars and never equals challengeCode
+    const challenge = 'abcde1';
+    const respEpoch1 = deriveResponseCode(state.mcpHandshake!.secret, challenge);
+    assert.match(respEpoch1, /^[a-z0-9]{6}$/);
+    assert.notEqual(respEpoch1, challenge);
+
+    // Before 12 hours, idle check does not rotate
+    const before12h = maybeRotateHandshakeEpoch(state, realNow);
+    assert.equal(before12h.rotated, false);
+    assert.equal(state.mcpHandshake!.epochId, 1);
+
+    // Create an active proposal; crossing the 12h boundary 15s later must defer rotation while active
+    const proposal = createMcpProposal(
+      state,
+      {
+        kind: 'sql',
+        title: 'Create pending_items',
+        payload: { sql: 'CREATE TABLE pending_items (title text NOT NULL)' },
+      },
+      realNow
+    );
+
+    const afterBoundary = realNow + 15_000;
+    const deferredCheck = maybeRotateHandshakeEpoch(state, afterBoundary);
+    assert.equal(deferredCheck.rotated, false);
+    assert.equal(state.mcpHandshake!.epochId, 1);
+
+    const deferredStatus = getSafeHandshakeStatus(state, afterBoundary);
+    assert.equal(deferredStatus.activePayloadCount, 1);
+    assert.equal(deferredStatus.rotationDeferred, true);
+
+    // Approve & commit clears active payload, allowing immediate 12h rotation once idle
+    const pulled = pullResponseCode(state, proposal.challengeCode, realNow);
+    assert.notEqual(pulled.responseCode, proposal.challengeCode);
+    const committed = submitChallengeResponse(state, proposal.challengeCode, pulled.responseCode);
+    assert.equal(committed.ok, true);
+
+    const idleRotate = maybeRotateHandshakeEpoch(state, afterBoundary);
+    assert.equal(idleRotate.rotated, true);
+    assert.equal(state.mcpHandshake!.epochId, 2);
+
+    const respEpoch2 = deriveResponseCode(state.mcpHandshake!.secret, challenge);
+    assert.match(respEpoch2, /^[a-z0-9]{6}$/);
+    assert.notEqual(respEpoch2, challenge);
+    assert.notEqual(respEpoch2, respEpoch1);
+  } finally {
+    resetInMemoryState();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
+    else delete process.env.WJF_DATA_DIR;
+  }
+});
+
+test('admin setup, email/username login, cookie session fallback, deletion-seed reset, and disk mtime sync work reliably', async () => {
+  const prevDir = process.env.WJF_DATA_DIR;
+  const prevEnvPass = process.env.WJF_ADMIN_PASSWORD;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wjf-admin-reliability-'));
+  process.env.WJF_DATA_DIR = tmpDir;
+  delete process.env.WJF_ADMIN_PASSWORD;
+  resetInMemoryState();
+
+  try {
+    // 1. Repeated failed logins before setup must NOT block initial admin setup
+    for (let i = 0; i < 12; i += 1) {
+      const failRes = await adminSessionPost(
+        new NextRequest('http://localhost:3000/api/admin/session', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.9' },
+          body: JSON.stringify({ action: 'login', email: 'owner@wjf.dev', password: 'wrongpass' }),
+        })
+      );
+      assert.ok(failRes.status === 400 || failRes.status === 429);
+    }
+
+    const setupRes = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.9' },
+        body: JSON.stringify({
+          action: 'setup',
+          email: 'Owner@WJF.Dev',
+          username: 'WjfBoss',
+          password: 'InitialPassword123',
+        }),
+      })
+    );
+    assert.equal(setupRes.status, 200);
+    const setupJson = (await setupRes.json()) as {
+      ok: boolean;
+      token: string;
+      deletionSeed: string;
+      admin: { email: string; username: string };
+    };
+    assert.equal(setupJson.ok, true);
+    assert.equal(setupJson.admin.email, 'owner@wjf.dev');
+    assert.equal(setupJson.admin.username, 'WjfBoss');
+    assert.equal(setupJson.deletionSeed.split(' ').length, 8);
+
+    // 2. Login accepts username or email case-insensitively
+    const loginByUsername = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.10' },
+        body: JSON.stringify({
+          action: 'login',
+          email: 'wjfboss',
+          password: 'InitialPassword123',
+        }),
+      })
+    );
+    assert.equal(loginByUsername.status, 200);
+    const loginJson = (await loginByUsername.json()) as { token: string };
+
+    // 3. GET /api/admin/session succeeds using HttpOnly cookie even if stale Bearer token is sent
+    const getWithStaleBearerAndValidCookie = await adminSessionGet(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        headers: {
+          authorization: 'Bearer stale.invalid.token',
+          cookie: `wjf_admin_session=${loginJson.token}`,
+        },
+      })
+    );
+    assert.equal(getWithStaleBearerAndValidCookie.status, 200);
+    const sessionCheck = (await getWithStaleBearerAndValidCookie.json()) as {
+      authenticated: boolean;
+      hasDeletionSeedRecovery: boolean;
+      token: string | null;
+    };
+    assert.equal(sessionCheck.authenticated, true);
+    assert.equal(sessionCheck.hasDeletionSeedRecovery, true);
+    assert.ok(sessionCheck.token);
+
+    // 4. Forgot password recovery via 8-word Deletion Seed
+    const wrongSeedReset = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.11' },
+        body: JSON.stringify({
+          action: 'reset_password',
+          deletionSeed: 'one two three four five six seven eight',
+          newPassword: 'UpdatedPassword999',
+        }),
+      })
+    );
+    assert.equal(wrongSeedReset.status, 403);
+
+    const goodSeedReset = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.11' },
+        body: JSON.stringify({
+          action: 'reset_password',
+          deletionSeed: setupJson.deletionSeed,
+          newPassword: 'UpdatedPassword999',
+        }),
+      })
+    );
+    assert.equal(goodSeedReset.status, 200);
+
+    // Old token invalidated by sessionVersion bump
+    assert.equal(
+      authenticateAdmin(
+        new NextRequest('http://localhost:3000/api/admin/mcp', {
+          headers: { authorization: `Bearer ${loginJson.token}` },
+        })
+      ),
+      null
+    );
+
+    const loginNewPass = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.12' },
+        body: JSON.stringify({
+          action: 'login',
+          email: 'owner@wjf.dev',
+          password: 'UpdatedPassword999',
+        }),
+      })
+    );
+    assert.equal(loginNewPass.status, 200);
+
+    // 5. External state modification on disk reloads cleanly via mtime check in getState()
+    const statePath = path.join(tmpDir, 'wjf-state.json');
+    const diskRaw = JSON.parse(fs.readFileSync(statePath, 'utf8')) as WjfState;
+    diskRaw.instanceName = 'WJF-Updated-Worker';
+    fs.writeFileSync(statePath, JSON.stringify(diskRaw, null, 2), 'utf8');
+    const futureTime = new Date(Date.now() + 5000);
+    fs.utimesSync(statePath, futureTime, futureTime);
+
+    assert.equal(getState().instanceName, 'WJF-Updated-Worker');
+  } finally {
+    resetInMemoryState();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
+    else delete process.env.WJF_DATA_DIR;
+    if (prevEnvPass !== undefined) process.env.WJF_ADMIN_PASSWORD = prevEnvPass;
+  }
+});
+
+test('updates system scans v9->v11, supports manual/auto modes, preserves all data AS IS, and hardens install.sh --update', async () => {
+  const prevDir = process.env.WJF_DATA_DIR;
+  const prevBackupDir = process.env.WJF_BACKUP_DIR;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wjf-updates-test-'));
+  const tmpBackups = fs.mkdtempSync(path.join(os.tmpdir(), 'wjf-updates-backups-'));
+  process.env.WJF_DATA_DIR = tmpDir;
+  process.env.WJF_BACKUP_DIR = tmpBackups;
+  resetInMemoryState();
+
+  try {
+    // 1. Semver comparison handles major tags (v9 -> v11) and 0.12.0 -> 0.13.0
+    assert.ok(compareSemver('v11', 'v9') > 0);
+    assert.ok(compareSemver('0.13.0', '0.12.0') > 0);
+    assert.equal(compareSemver('v11.0.0', '11.0.0'), 0);
+
+    // 2. Populate realistic user data that MUST remain 100% intact AS IS
+    const state = getState();
+    state.admin = {
+      email: 'owner@wjf.local',
+      username: 'owner',
+      passwordHash: hashPassword('StrongPass123!'),
+      deletionSeedHash: hashPassword('alpha beta gamma delta'),
+      createdAt: new Date().toISOString(),
+    };
+    state.appUsers.push({
+      id: 'usr_as_is_1',
+      email: 'customer@example.com',
+      passwordHash: hashPassword('CustomerPass123!'),
+      role: 'member',
+      displayName: 'Customer One',
+      disabled: false,
+      emailVerified: true,
+      createdAt: new Date().toISOString(),
+      lastLoginAt: null,
+    });
+    state.tables.push({
+      id: 'tbl_orders',
+      name: 'orders',
+      columns: [
+        { name: 'id', type: 'text', required: true },
+        { name: 'amount_cents', type: 'integer', required: true },
+      ],
+      rows: [{ id: 'ord_1', amount_cents: 4299, created_at: '2026-01-01T00:00:00.000Z' }],
+      rls: { readPolicy: 'authenticated', writePolicy: 'authenticated', ownerColumn: 'owner_id' },
+      createdAt: new Date().toISOString(),
+    });
+    const assetBytes = Buffer.from('AS-IS binary asset payload 12345', 'utf8');
+    saveStorageFile('public-assets', 'contract-as-is.txt', assetBytes);
+    state.objects.push({
+      id: 'obj_as_is_1',
+      bucket: 'public-assets',
+      key: 'contract-as-is.txt',
+      mimeType: 'text/plain',
+      sizeBytes: assetBytes.length,
+      uploadedAt: new Date().toISOString(),
+    });
+    state.functions.push({
+      id: 'fn_custom_1',
+      slug: 'invoice-calc',
+      name: 'Invoice Calc',
+      description: 'Custom function preserved across updates',
+      code: 'return { total: 42 };',
+      enabled: true,
+      timeoutMs: 1000,
+      updatedAt: new Date().toISOString(),
+      invocations: 3,
+      lastRunAt: null,
+    });
+    state.gatewayRoutes.push({
+      id: 'gw_custom_1',
+      pathPrefix: '/v1/billing',
+      targetUrl: 'https://api.example.com/billing',
+      requireAuth: true,
+      rateLimitPerMin: 60,
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    });
+    state.apiTokens.push({
+      id: 'tok_custom_1',
+      name: 'prod-sdk',
+      prefix: 'wjf_mcp_1234',
+      keyHash: hashApiKey('wjf_mcp_1234_secret'),
+      scope: 'mcp_agent',
+      createdAt: new Date().toISOString(),
+      lastUsedAt: null,
+      usageCount: 9,
+    });
+    saveState(state);
+
+    // Simulate a legacy state JSON missing updateConfig on disk to verify zero-loss migration
+    const diskPath = path.join(tmpDir, 'wjf-state.json');
+    const legacyState = JSON.parse(fs.readFileSync(diskPath, 'utf8')) as Record<string, unknown>;
+    delete legacyState.updateConfig;
+    fs.writeFileSync(diskPath, JSON.stringify(legacyState, null, 2), 'utf8');
+    resetInMemoryState();
+    const migratedState = getState();
+    assert.ok(migratedState.updateConfig);
+    assert.equal(migratedState.tables.some((t) => t.name === 'orders'), true);
+
+    const beforeIntegrity = captureDataIntegritySnapshot(migratedState);
+
+    // 3. Mock upstream GitHub scan showing v11.0.0 when running v9.0.0
+    const mockFetcher = async (url: string) => {
+      if (url.endsWith('/lib/wjf/releases.json')) {
+        return {
+          status: 200,
+          body: JSON.stringify([
+            {
+              version: '11.0.0',
+              stage: 'STABLE',
+              releasedAt: '2026-12-16',
+              title: 'Major v11 Zero-Loss Release',
+              summary: 'Improves runtime reliability and updater integrity checks.',
+              changes: ['Hardened installer rollback', 'Guaranteed AS-IS state snapshots'],
+              dataPreservation: 'All user tables, files, functions, and tokens preserved AS IS.',
+            },
+          ]),
+        };
+      }
+      if (url.endsWith('/lib/wjf/version.ts')) {
+        return {
+          status: 200,
+          body: "export const WJF_STUDIO_VERSION = '11.0.0';\nexport const WJF_RELEASE_STAGE = 'STABLE';\n",
+        };
+      }
+      return { status: 200, body: '[]' };
+    };
+
+    // Manual mode scans without auto-applying
+    migratedState.updateConfig!.mode = 'manual';
+    const manualScan = await scanForUpdates(migratedState, {
+      currentVersion: '9.0.0',
+      currentStage: 'STABLE',
+      fetcher: mockFetcher,
+      persistState: true,
+    });
+    assert.equal(manualScan.ok, true);
+    assert.equal(manualScan.updateAvailable, true);
+    assert.equal(manualScan.latestRelease.version, '11.0.0');
+    assert.equal(manualScan.latestRelease.summary, 'Improves runtime reliability and updater integrity checks.');
+    assert.equal(manualScan.autoUpdated, null);
+
+    // Manual apply creates verified AS-IS PKZIP backup & leaves every byte/record identical
+    const manualApply = await applyWjfUpdate(migratedState, {
+      trigger: 'manual',
+      targetRelease: manualScan.latestRelease,
+      currentVersion: '9.0.0',
+      allowGitInPlace: false,
+      persistState: true,
+    });
+    assert.equal(manualApply.ok, true);
+    assert.equal(manualApply.verifiedAsIs, true);
+    assert.ok(fs.existsSync(manualApply.backupPath));
+    const zipBytes = fs.readFileSync(manualApply.backupPath);
+    assert.equal(zipBytes.subarray(0, 4).toString('hex'), '504b0304'); // PKZIP header
+
+    // Automatic mode auto-triggers pre-update AS-IS pipeline when newer release appears
+    migratedState.updateConfig!.mode = 'automatic';
+    const autoScan = await scanForUpdates(migratedState, {
+      currentVersion: '9.0.0',
+      currentStage: 'STABLE',
+      fetcher: mockFetcher,
+      persistState: true,
+    });
+    assert.equal(autoScan.updateAvailable, true);
+    assert.ok(autoScan.autoUpdated);
+    assert.equal(autoScan.autoUpdated?.verifiedAsIs, true);
+
+    const postState = getState();
+    const afterIntegrity = captureDataIntegritySnapshot(postState);
+    assert.equal(verifyDataPreservedAsIs(beforeIntegrity, afterIntegrity).ok, true);
+    assert.equal(postState.appUsers.some((u) => u.email === 'customer@example.com'), true);
+    assert.equal(postState.tables.find((t) => t.name === 'orders')?.rows[0]?.amount_cents, 4299);
+    assert.equal(postState.functions.some((f) => f.slug === 'invoice-calc'), true);
+    assert.equal(postState.gatewayRoutes.some((g) => g.pathPrefix === '/v1/billing'), true);
+    assert.equal(postState.apiTokens.some((t) => t.name === 'prod-sdk'), true);
+    assert.equal(
+      fs.readFileSync(path.join(tmpDir, 'storage', 'public-assets', 'contract-as-is.txt'), 'utf8'),
+      'AS-IS binary asset payload 12345'
+    );
+
+    // 4. /api/admin/updates route auth, settings validation, backup creation, and apply_update
+    const adminToken = signToken(
+      { sub: 'wjf_admin', email: 'owner@wjf.local', role: 'wjf_admin', sv: postState.sessionVersion ?? 1 },
+      3600
+    );
+
+    const unauthGet = await adminUpdatesGet(new NextRequest('http://localhost:3000/api/admin/updates'));
+    assert.equal(unauthGet.status, 401);
+
+    const authGet = await adminUpdatesGet(
+      new NextRequest('http://localhost:3000/api/admin/updates', {
+        headers: { authorization: `Bearer ${adminToken}` },
+      })
+    );
+    assert.equal(authGet.status, 200);
+    const getBody = (await authGet.json()) as {
+      currentVersion: string;
+      releases: Array<{ version: string; summary: string }>;
+      integrity: { dataDigestSha256: string };
+    };
+    assert.equal(getBody.currentVersion, WJF_STUDIO_VERSION);
+    assert.ok(getBody.releases.length >= 1);
+    assert.equal(getBody.integrity.dataDigestSha256, beforeIntegrity.dataDigestSha256);
+
+    const badRepo = await adminUpdatesPost(
+      new NextRequest('http://localhost:3000/api/admin/updates', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ action: 'update_settings', repoUrl: 'https://evil.example.com/repo' }),
+      })
+    );
+    assert.equal(badRepo.status, 400);
+
+    const badBranch = await adminUpdatesPost(
+      new NextRequest('http://localhost:3000/api/admin/updates', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ action: 'update_settings', branch: '../bad-branch' }),
+      })
+    );
+    assert.equal(badBranch.status, 400);
+
+    const goodSettings = await adminUpdatesPost(
+      new NextRequest('http://localhost:3000/api/admin/updates', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          action: 'update_settings',
+          mode: 'manual',
+          autoCheck: false,
+          channel: 'beta',
+        }),
+      })
+    );
+    assert.equal(goodSettings.status, 200);
+
+    const manualBak = await adminUpdatesPost(
+      new NextRequest('http://localhost:3000/api/admin/updates', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ action: 'create_backup' }),
+      })
+    );
+    assert.equal(manualBak.status, 200);
+
+    // 5. /api/install.sh?update=1 & hardened install.sh checks
+    const badUpdateParam = await installShGet(
+      new NextRequest('http://localhost:3000/api/install.sh?update=yes')
+    );
+    assert.equal(badUpdateParam.status, 400);
+
+    const updateScriptRes = await installShGet(
+      new NextRequest(
+        'http://localhost:3000/api/install.sh?repo=https://github.com/Andijabir/WJ_Fikiyubir.git&branch=main&update=1'
+      )
+    );
+    assert.equal(updateScriptRes.status, 200);
+    const updateScript = await updateScriptRes.text();
+    assert.ok(updateScript.includes('ACTION="update"'));
+    assert.ok(updateScript.includes('rollback_source_if_needed'));
+    assert.ok(updateScript.includes('create_pre_change_backup'));
+    assert.ok(updateScript.includes('Refusing unsafe --dir'));
+  } finally {
+    resetInMemoryState();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpBackups, { recursive: true, force: true });
+    if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
+    else delete process.env.WJF_DATA_DIR;
+    if (prevBackupDir !== undefined) process.env.WJF_BACKUP_DIR = prevBackupDir;
+    else delete process.env.WJF_BACKUP_DIR;
+  }
 });

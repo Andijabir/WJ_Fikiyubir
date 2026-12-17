@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -10,6 +10,7 @@ import {
   KeyRound,
   Play,
   Radio,
+  RefreshCw,
   ShieldAlert,
   Square,
   XCircle,
@@ -44,7 +45,7 @@ const MODE_OPTIONS: Array<{
     id: 'read_propose',
     label: 'Read & Propose',
     summary:
-      'AI proposes code and receives a 6-char Challenge Code. Requires Response + Commit Code + Warning acceptance.',
+      'AI proposes code and gives you a 6-char Challenge Code. Review the code in WJF before issuing a Response Code for AI to commit.',
   },
   {
     id: 'full_authority',
@@ -123,21 +124,19 @@ export default function McpSection({
 
   // Read & Propose Handshake state
   const [challengeInput, setChallengeInput] = useState('');
+  const [lookedUpProposal, setLookedUpProposal] = useState<SafeMcpProposal | null>(null);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [pulling, setPulling] = useState(false);
   const [pulledResult, setPulledResult] = useState<{
     challengeCode: string;
     responseCode: string;
     title: string;
   } | null>(null);
   const [handshakeError, setHandshakeError] = useState<string | null>(null);
-  const [commitInputs, setCommitInputs] = useState<Record<string, string>>({});
-  const [pendingWarning, setPendingWarning] = useState<{
-    proposal: SafeMcpProposal;
-    commitCode: string;
-  } | null>(null);
-  const [launching, setLaunching] = useState(false);
   const [docsTab, setDocsTab] = useState<'modes' | 'payloads' | 'handler' | 'storage' | 'ui'>(
     'modes'
   );
+  const [collapsedProposalIds, setCollapsedProposalIds] = useState<Record<string, boolean>>({});
   const [expandedProposalIds, setExpandedProposalIds] = useState<Record<string, boolean>>({});
   const [showFullAuthGate, setShowFullAuthGate] = useState(false);
   const [fullAuthAck, setFullAuthAck] = useState(false);
@@ -319,10 +318,85 @@ export default function McpSection({
     }
   }
 
+  const normalizedChallenge = challengeInput.trim().toLowerCase();
+  const reviewedProposal =
+    (/^[a-z0-9]{6}$/.test(normalizedChallenge) &&
+      (data.mcpProposals.find(
+        (p) => p.challengeCode === normalizedChallenge && p.status === 'awaiting_response'
+      ) ??
+        data.mcpProposals.find((p) => p.challengeCode === normalizedChallenge) ??
+        (lookedUpProposal?.challengeCode === normalizedChallenge ? lookedUpProposal : null))) ||
+    null;
+
+  function handleChallengeChange(nextValue: string) {
+    setChallengeInput(nextValue);
+    setHandshakeError(null);
+    const norm = nextValue.trim().toLowerCase();
+    if (!/^[a-z0-9]{6}$/.test(norm)) {
+      setLookedUpProposal(null);
+      setPulledResult(null);
+      setLookingUp(false);
+    } else {
+      setLookingUp(true);
+    }
+  }
+
+  useEffect(() => {
+    if (!/^[a-z0-9]{6}$/.test(normalizedChallenge)) {
+      return;
+    }
+
+    let cancelled = false;
+    void fetch('/api/admin/mcp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({
+        action: 'lookup_challenge',
+        challengeCode: normalizedChallenge,
+      }),
+    })
+      .then(async (res) => {
+        const out = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (res.ok && out.proposal) {
+          setLookedUpProposal(out.proposal as SafeMcpProposal);
+          if (out.proposal.responseCode) {
+            setPulledResult({
+              challengeCode: out.proposal.challengeCode,
+              responseCode: out.proposal.responseCode,
+              title: out.proposal.title,
+            });
+          } else {
+            setPulledResult(null);
+          }
+        } else {
+          setLookedUpProposal(null);
+          setPulledResult(null);
+          setHandshakeError(out.error || `No proposal found for challenge "${normalizedChallenge}"`);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHandshakeError('Network error looking up challenge code');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLookingUp(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [normalizedChallenge, authToken]);
+
   async function handlePullResponse(e: FormEvent) {
     e.preventDefault();
     setHandshakeError(null);
     setPulledResult(null);
+    setPulling(true);
     try {
       const res = await fetch('/api/admin/mcp', {
         method: 'POST',
@@ -332,12 +406,12 @@ export default function McpSection({
         },
         body: JSON.stringify({
           action: 'pull_response',
-          challengeCode: challengeInput,
+          challengeCode: normalizedChallenge,
         }),
       });
       const out = await res.json();
       if (!res.ok) {
-        setHandshakeError(out.error || 'Failed to pull response code');
+        setHandshakeError(out.error || 'Failed to generate response code');
         return;
       }
       setPulledResult({
@@ -345,61 +419,11 @@ export default function McpSection({
         responseCode: out.responseCode,
         title: out.title,
       });
-      // Refresh overview state so proposal table reflects pulled response
       await onAdminAction('/api/admin/mcp', {});
     } catch {
-      setHandshakeError('Network error pulling response code');
-    }
-  }
-
-  async function handleVerifyCommit(proposal: SafeMcpProposal) {
-    setHandshakeError(null);
-    const code = (commitInputs[proposal.id] ?? '').trim();
-    if (code.length !== 6) {
-      setHandshakeError('Enter the 6-character Commit Code returned to your AI.');
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/admin/mcp', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({
-          action: 'verify_commit',
-          proposalId: proposal.id,
-          commitCode: code,
-        }),
-      });
-      const out = await res.json();
-      if (!res.ok) {
-        setHandshakeError(out.error || 'Invalid commit code');
-        return;
-      }
-      setPendingWarning({ proposal, commitCode: code });
-    } catch {
-      setHandshakeError('Network error verifying commit code');
-    }
-  }
-
-  async function handleAcceptAndLaunch() {
-    if (!pendingWarning) return;
-    setLaunching(true);
-    setHandshakeError(null);
-    try {
-      const ok = await onAdminAction('/api/admin/mcp', {
-        action: 'accept_launch',
-        proposalId: pendingWarning.proposal.id,
-        commitCode: pendingWarning.commitCode,
-      });
-      if (ok) {
-        setPendingWarning(null);
-        setCommitInputs((prev) => ({ ...prev, [pendingWarning.proposal.id]: '' }));
-      }
+      setHandshakeError('Network error generating response code');
     } finally {
-      setLaunching(false);
+      setPulling(false);
     }
   }
 
@@ -675,76 +699,191 @@ export default function McpSection({
         )}
       </div>
 
-      {/* Read & Propose: 3-Step Challenge-Response-Commit Handshake */}
+      {/* Read & Propose: Review-First Challenge-Response Handshake */}
       <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-5">
-        <div>
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Read &amp; Propose: Challenge-Response Commit Handshake
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            1) AI proposes code and gives you a 6-char Challenge Code · 2) Pull your 6-char Response Code here and return it to AI · 3) AI receives the 6-char Commit Code from WJF · 4) Enter the Commit Code below, review the warning, and launch.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Read &amp; Propose: Code Review &amp; Response Handshake
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              1) AI proposes changes and gives you a 6-char Challenge Code · 2) Enter the Challenge Code below to inspect what the AI coded before generating a Response Code · 3) Give the Response Code to your AI to commit it to WJF.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onAdminAction('/api/admin/mcp', {})}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Refresh Proposals
+          </button>
         </div>
+
+        {data.mcpHandshake && (
+          <div
+            data-testid="wjf-handshake-cycle-status"
+            className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border text-xs ${
+              data.mcpHandshake.rotationDeferred || data.mcpHandshake.activePayloadCount > 0
+                ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                : 'bg-slate-50 border-slate-200 text-slate-700'
+            }`}
+          >
+            <span className="font-mono font-medium">
+              Handshake Cycle #{data.mcpHandshake.epochId} (12h idle rotation)
+            </span>
+            <span>
+              {data.mcpHandshake.rotationDeferred || data.mcpHandshake.activePayloadCount > 0
+                ? `Rotation paused (${data.mcpHandshake.activePayloadCount} active proposal${
+                    data.mcpHandshake.activePayloadCount === 1 ? '' : 's'
+                  } awaiting review)`
+                : `Next 12h rotation: ${new Date(data.mcpHandshake.nextRotationAt).toLocaleString()}`}
+            </span>
+          </div>
+        )}
 
         <form
           onSubmit={handlePullResponse}
-          className="flex flex-wrap items-end gap-3 pb-4 border-b border-slate-200"
+          className="space-y-4 pb-4 border-b border-slate-200"
         >
-          <div>
-            <label
-              htmlFor="wjf-challenge-input"
-              className="block text-xs font-medium text-slate-700 mb-1"
-            >
-              Challenge Code from AI (6 chars)
-            </label>
-            <input
-              id="wjf-challenge-input"
-              type="text"
-              maxLength={6}
-              required
-              value={challengeInput}
-              onChange={(e) => setChallengeInput(e.target.value)}
-              placeholder="azx9jo"
-              className="w-44 px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
-            />
-          </div>
-          <button
-            type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md whitespace-nowrap"
-          >
-            <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-            Pull Response Code
-          </button>
-
-          {pulledResult && (
-            <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 rounded-md px-3.5 py-2 text-xs">
-              <div>
-                <span className="text-slate-500">Response Code for </span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {pulledResult.challengeCode}
-                </span>
-                <span className="text-slate-500">: </span>
-                <span className="font-mono font-bold text-teal-800 text-sm">
-                  {pulledResult.responseCode}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => copyValue('pulled-resp', pulledResult.responseCode)}
-                className="inline-flex items-center gap-1 text-teal-700 hover:text-teal-800 font-medium"
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label
+                htmlFor="wjf-challenge-input"
+                className="block text-xs font-medium text-slate-700 mb-1"
               >
-                {copiedId === 'pulled-resp' ? (
-                  <>
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    Copy
-                  </>
+                Challenge Code from AI (6 chars)
+              </label>
+              <input
+                id="wjf-challenge-input"
+                type="text"
+                maxLength={6}
+                required
+                value={challengeInput}
+                onChange={(e) => handleChallengeChange(e.target.value)}
+                placeholder="azx9jo"
+                className="w-44 px-3 py-2 text-sm font-mono border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={
+                pulling ||
+                lookingUp ||
+                !/^[a-z0-9]{6}$/.test(normalizedChallenge) ||
+                (reviewedProposal !== null && reviewedProposal.status !== 'awaiting_response')
+              }
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:text-slate-500 rounded-md whitespace-nowrap"
+            >
+              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+              {pulling ? 'Generating...' : 'Approve Review & Generate Response Code'}
+            </button>
+
+            {pulledResult && (
+              <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 rounded-md px-3.5 py-2 text-xs">
+                <div>
+                  <span className="text-slate-500">Response Code for </span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {pulledResult.challengeCode}
+                  </span>
+                  <span className="text-slate-500">: </span>
+                  <span
+                    data-testid="wjf-response-code"
+                    className="font-mono font-bold text-teal-800 text-sm"
+                  >
+                    {pulledResult.responseCode}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyValue('pulled-resp', pulledResult.responseCode)}
+                  className="inline-flex items-center gap-1 text-teal-700 hover:text-teal-800 font-medium"
+                >
+                  {copiedId === 'pulled-resp' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      Copy
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {lookingUp && (
+            <div className="text-xs text-slate-500">Looking up AI proposal code preview...</div>
+          )}
+
+          {reviewedProposal && (
+            <div
+              data-testid="wjf-proposal-review-card"
+              className="border border-slate-200 bg-slate-50 rounded-lg p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-display font-semibold text-sm text-slate-900">
+                    Review Proposed Change: {reviewedProposal.title}
+                  </span>
+                  <span className="font-mono text-slate-600">({reviewedProposal.kind})</span>
+                  <span
+                    className={`font-medium ${
+                      reviewedProposal.status === 'committed'
+                        ? 'text-green-700'
+                        : reviewedProposal.status === 'rejected' || reviewedProposal.status === 'expired'
+                        ? 'text-red-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {reviewedProposal.status === 'awaiting_response'
+                      ? 'Awaiting Your Review'
+                      : reviewedProposal.status === 'committed'
+                      ? 'Committed'
+                      : reviewedProposal.status === 'expired'
+                      ? 'Expired'
+                      : 'Rejected'}
+                  </span>
+                </div>
+
+                {reviewedProposal.status === 'awaiting_response' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAdminAction('/api/admin/mcp', {
+                        action: 'reject_proposal',
+                        proposalId: reviewedProposal.id,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 text-xs text-red-700 hover:text-red-900 font-medium"
+                  >
+                    <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                    Reject Proposal
+                  </button>
                 )}
-              </button>
+              </div>
+
+              <pre
+                data-testid="wjf-proposal-review-code"
+                className="bg-slate-900 text-slate-100 font-mono text-xs p-3 rounded-md overflow-x-auto max-h-56"
+              >
+                {formatProposalPreview(reviewedProposal)}
+              </pre>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  Inspect this exact code before giving the Response Code back to your AI—once your AI submits the Response Code, WJF commits this change immediately.
+                </span>
+                {reviewedProposal.expiresAt && reviewedProposal.status === 'awaiting_response' && (
+                  <span className="font-mono">
+                    Expires: {new Date(reviewedProposal.expiresAt).toLocaleTimeString()}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </form>
@@ -758,168 +897,127 @@ export default function McpSection({
           </div>
         )}
 
-        {/* Final Launch Warning Confirmation Panel */}
-        {pendingWarning && (
-          <div
-            role="alertdialog"
-            aria-labelledby="launch-warning-title"
-            className="border border-amber-300 bg-amber-50 rounded-lg p-4 space-y-3"
-          >
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle
-                className="w-5 h-5 text-amber-700 shrink-0 mt-0.5"
-                aria-hidden="true"
-              />
-              <div>
-                <h3
-                  id="launch-warning-title"
-                  className="font-display text-sm font-bold text-amber-950"
-                >
-                  Warning: Confirm Live Execution of &ldquo;{pendingWarning.proposal.title}&rdquo;
-                </h3>
-                <p className="text-xs text-amber-900 mt-0.5">
-                  Commit code <span className="font-mono font-semibold">{pendingWarning.commitCode}</span> verified. Review the exact {pendingWarning.proposal.kind} payload below before launching it onto your WJ_Fikiyubir server.
-                </p>
-              </div>
-            </div>
-
-            <pre className="bg-slate-900 text-slate-100 font-mono text-xs p-3 rounded-md overflow-x-auto max-h-48">
-              {formatProposalPreview(pendingWarning.proposal)}
-            </pre>
-
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                disabled={launching}
-                onClick={handleAcceptAndLaunch}
-                className="px-4 py-2 text-xs font-medium text-white bg-red-700 hover:bg-red-800 rounded-md whitespace-nowrap"
-              >
-                {launching ? 'Launching...' : 'Accept Warning & Launch'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPendingWarning(null)}
-                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
-
         {/* Proposals List */}
         {data.mcpProposals.length === 0 ? (
           <div className="text-xs text-slate-500 py-4">
-            No AI proposals submitted yet. When an agent calls <span className="font-mono">propose_change</span> in Read &amp; Propose mode, it appears here for challenge-response approval.
+            No AI proposals submitted yet. When an agent calls <span className="font-mono">propose_change</span> in Read &amp; Propose mode, its code appears here immediately so you can review it before giving a Response Code.
           </div>
         ) : (
           <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-            {data.mcpProposals.map((prop) => (
-              <div key={prop.id} className="p-4 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-semibold text-slate-900 text-sm">{prop.title}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono text-slate-600">{prop.kind}</span>
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={`font-medium ${
-                          prop.status === 'committed'
-                            ? 'text-green-700'
-                            : prop.status === 'rejected'
-                            ? 'text-red-700'
-                            : 'text-amber-700'
-                        }`}
-                      >
-                        {prop.status === 'awaiting_response'
-                          ? 'Awaiting Response'
-                          : prop.status === 'awaiting_commit'
-                          ? 'Awaiting Commit Code'
-                          : prop.status === 'committed'
-                          ? 'Launched'
-                          : 'Rejected'}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-3 text-xs font-mono text-slate-500">
-                      <span>Challenge: {prop.challengeCode}</span>
-                      {prop.responseCode && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>Response: {prop.responseCode}</span>
-                        </>
-                      )}
-                      {prop.appliedSummary && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-green-700">{prop.appliedSummary}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
+            {data.mcpProposals.map((prop) => {
+              const isAwaiting = prop.status === 'awaiting_response';
+              const isExpanded = isAwaiting
+                ? !collapsedProposalIds[prop.id]
+                : Boolean(expandedProposalIds[prop.id]);
 
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedProposalIds((prev) => ({
-                          ...prev,
-                          [prop.id]: !prev[prop.id],
-                        }))
-                      }
-                      className="text-xs font-medium text-teal-700 hover:underline"
-                    >
-                      {expandedProposalIds[prop.id] ? 'Hide Payload' : 'View Payload'}
-                    </button>
-                    {prop.status !== 'committed' && prop.status !== 'rejected' && (
+              return (
+                <div key={prop.id} className="p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-semibold text-slate-900 text-sm">{prop.title}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-slate-600">{prop.kind}</span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={`font-medium ${
+                            prop.status === 'committed'
+                              ? 'text-green-700'
+                              : prop.status === 'rejected' || prop.status === 'expired'
+                              ? 'text-red-700'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {prop.status === 'awaiting_response'
+                            ? 'Awaiting Review'
+                            : prop.status === 'committed'
+                            ? 'Committed'
+                            : prop.status === 'expired'
+                            ? 'Expired'
+                            : 'Rejected'}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-3 text-xs font-mono text-slate-500">
+                        <span>Challenge: {prop.challengeCode}</span>
+                        {prop.responseCode && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>Response: {prop.responseCode}</span>
+                          </>
+                        )}
+                        {prop.failedResponseAttempts > 0 && prop.status === 'awaiting_response' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-amber-700">
+                              Failed attempts: {prop.failedResponseAttempts}/5
+                            </span>
+                          </>
+                        )}
+                        {prop.appliedSummary && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-green-700">{prop.appliedSummary}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      {isAwaiting && (
+                        <button
+                          type="button"
+                          onClick={() => handleChallengeChange(prop.challengeCode)}
+                          className="text-xs font-medium text-slate-700 hover:text-slate-900 underline"
+                        >
+                          Load Code
+                        </button>
+                      )}
                       <button
                         type="button"
-                        aria-label={`Reject proposal ${prop.title}`}
-                        onClick={() =>
-                          onAdminAction('/api/admin/mcp', {
-                            action: 'reject_proposal',
-                            proposalId: prop.id,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-red-700"
+                        onClick={() => {
+                          if (isAwaiting) {
+                            setCollapsedProposalIds((prev) => ({
+                              ...prev,
+                              [prop.id]: !prev[prop.id],
+                            }));
+                          } else {
+                            setExpandedProposalIds((prev) => ({
+                              ...prev,
+                              [prop.id]: !prev[prop.id],
+                            }));
+                          }
+                        }}
+                        className="text-xs font-medium text-teal-700 hover:underline"
                       >
-                        <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                        Reject
+                        {isExpanded ? 'Hide Code' : 'View Code'}
                       </button>
-                    )}
+                      {prop.status !== 'committed' && prop.status !== 'rejected' && prop.status !== 'expired' && (
+                        <button
+                          type="button"
+                          aria-label={`Reject proposal ${prop.title}`}
+                          onClick={() =>
+                            onAdminAction('/api/admin/mcp', {
+                              action: 'reject_proposal',
+                              proposalId: prop.id,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-red-700"
+                        >
+                          <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                          Reject
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {isExpanded && (
+                    <pre className="bg-slate-900 text-slate-100 font-mono text-[11px] p-3 rounded-md overflow-x-auto max-h-44">
+                      {formatProposalPreview(prop)}
+                    </pre>
+                  )}
                 </div>
-
-                {expandedProposalIds[prop.id] && (
-                  <pre className="bg-slate-900 text-slate-100 font-mono text-[11px] p-3 rounded-md overflow-x-auto max-h-44">
-                    {formatProposalPreview(prop)}
-                  </pre>
-                )}
-
-                {prop.status === 'awaiting_commit' && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <input
-                      type="text"
-                      maxLength={6}
-                      aria-label={`Commit code for ${prop.title}`}
-                      value={commitInputs[prop.id] ?? ''}
-                      onChange={(e) =>
-                        setCommitInputs((prev) => ({ ...prev, [prop.id]: e.target.value }))
-                      }
-                      placeholder="yg014k"
-                      className="w-36 px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleVerifyCommit(prop)}
-                      className="px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md whitespace-nowrap"
-                    >
-                      Commit
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -8,6 +8,8 @@ import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 
 interface AdminGateProps {
   configured: boolean;
+  envPasswordActive?: boolean;
+  hasDeletionSeedRecovery?: boolean;
   origin: string;
   externalError?: string | null;
   serverBackupNotice?: string | null;
@@ -22,6 +24,8 @@ interface AdminGateProps {
 
 export default function AdminGate({
   configured,
+  envPasswordActive = false,
+  hasDeletionSeedRecovery = false,
   externalError,
   serverBackupNotice,
   onClearError,
@@ -32,6 +36,8 @@ export default function AdminGate({
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [deletionSeedInput, setDeletionSeedInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showLicense, setShowLicense] = useState(false);
   const [mfaStep, setMfaStep] = useState(false);
@@ -43,31 +49,86 @@ export default function AdminGate({
   const installCommand =
     'curl -fsSL https://raw.githubusercontent.com/Andijabir/WJ_Fikiyubir/main/public/install.sh | sudo bash';
 
+  function clearFormError() {
+    if (error) setError(null);
+    onClearError?.();
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     onClearError?.();
 
-    if (!configured && password !== confirmPassword) {
-      setError('Passwords do not match.');
+    const trimmedEmail = email.trim();
+    const trimmedUsername = username.trim() || 'admin';
+
+    if (recoveryMode && configured) {
+      if (deletionSeedInput.trim().split(/\s+/).filter(Boolean).length < 8) {
+        setError('Enter your full 8-word Deletion Seed.');
+        return;
+      }
+      if (password.length < 8) {
+        setError('New password must be at least 8 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    } else if (!configured) {
+      if (!trimmedEmail || !trimmedEmail.includes('@')) {
+        setError('Enter a valid admin email address (for example, you@domain.com).');
+        return;
+      }
+      if (password.length < 8) {
+        setError('Admin password must be at least 8 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    } else if (!mfaStep) {
+      if (!envPasswordActive && !trimmedEmail) {
+        setError('Enter your admin email or username.');
+        return;
+      }
+      if (!password) {
+        setError('Enter your admin password.');
+        return;
+      }
+    } else if (totpCode.trim().length < 6) {
+      setError('Enter the 6-digit authenticator code.');
       return;
     }
 
     setSubmitting(true);
     try {
+      const payload =
+        recoveryMode && configured
+          ? {
+              action: 'reset_password',
+              deletionSeed: deletionSeedInput.trim(),
+              newPassword: password,
+            }
+          : configured
+          ? {
+              action: 'login',
+              email: trimmedEmail,
+              password,
+              ...(mfaStep ? { totpCode: totpCode.trim() } : {}),
+            }
+          : {
+              action: 'setup',
+              email: trimmedEmail,
+              username: trimmedUsername,
+              password,
+            };
+
       const res = await fetch('/api/admin/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          configured
-            ? {
-                action: 'login',
-                email: email.trim(),
-                password,
-                ...(mfaStep ? { totpCode: totpCode.trim() } : {}),
-              }
-            : { action: 'setup', email: email.trim(), username: username.trim(), password }
-        ),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (data.mfaRequired && !data.ok) {
@@ -107,6 +168,8 @@ export default function AdminGate({
     setTimeout(() => setCopiedCmd(false), 1800);
   }
 
+  const passwordsMatch = password.length > 0 && password === confirmPassword;
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between px-4 py-10 sm:px-6">
       <div className="max-w-lg w-full mx-auto my-auto">
@@ -135,14 +198,18 @@ export default function AdminGate({
           </div>
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight text-balance">
             {configured
-              ? mfaStep
+              ? recoveryMode
+                ? 'Reset Admin Password'
+                : mfaStep
                 ? 'Two-Factor Verification'
                 : 'Sign in to Admin Console'
               : 'Initialize Your Self-Hosted Backend'}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
             {configured
-              ? mfaStep
+              ? recoveryMode
+                ? 'Verify your 8-word Deletion Seed to set a new administrator password and rotate active sessions.'
+                : mfaStep
                 ? 'Enter the 6-digit TOTP code from your authenticator app to unlock the WJF Console.'
                 : 'Enter your administrator credentials to manage databases, storage buckets, API tokens, functions, and server telemetry.'
               : 'Create the root administrator account to claim this WJF instance, unlock your Public API credentials, and generate your 8-word Deletion Seed.'}
@@ -163,10 +230,96 @@ export default function AdminGate({
         )}
 
         <form
+          noValidate
           onSubmit={handleSubmit}
           className="bg-white border border-slate-200 rounded-lg p-6 space-y-4"
         >
-          {!mfaStep ? (
+          {configured && envPasswordActive && !mfaStep && !recoveryMode && (
+            <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+              Server environment override <span className="font-mono font-semibold">WJF_ADMIN_PASSWORD</span> is active.
+            </div>
+          )}
+
+          {recoveryMode && configured ? (
+            <>
+              <div>
+                <label
+                  htmlFor="wjf-recovery-seed"
+                  className="block text-sm font-medium text-slate-700 mb-1"
+                >
+                  8-Word Deletion Seed
+                </label>
+                <input
+                  id="wjf-recovery-seed"
+                  type="text"
+                  autoComplete="off"
+                  value={deletionSeedInput}
+                  onChange={(e) => {
+                    setDeletionSeedInput(e.target.value);
+                    clearFormError();
+                  }}
+                  placeholder="enter your eight recovery words"
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="wjf-admin-password"
+                  className="block text-sm font-medium text-slate-700 mb-1"
+                >
+                  New Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="wjf-admin-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      clearFormError();
+                    }}
+                    placeholder="Minimum 8 characters"
+                    className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="wjf-admin-confirm"
+                  className="block text-sm font-medium text-slate-700 mb-1"
+                >
+                  Confirm New Password
+                </label>
+                <input
+                  id="wjf-admin-confirm"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    clearFormError();
+                  }}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                />
+              </div>
+            </>
+          ) : !mfaStep ? (
             <>
               <div>
                 <label
@@ -179,14 +332,12 @@ export default function AdminGate({
                   id="wjf-admin-email"
                   type={configured ? 'text' : 'email'}
                   autoComplete={configured ? 'username' : 'email'}
-                  required
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
-                    if (error) setError(null);
-                    onClearError?.();
+                    clearFormError();
                   }}
-                  placeholder="admin@yourdomain.com"
+                  placeholder={configured ? 'you@domain.com or admin' : 'you@domain.com'}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                 />
               </div>
@@ -197,15 +348,17 @@ export default function AdminGate({
                     htmlFor="wjf-admin-username"
                     className="block text-sm font-medium text-slate-700 mb-1"
                   >
-                    Admin Username
+                    Admin Username (Optional)
                   </label>
                   <input
                     id="wjf-admin-username"
                     type="text"
-                    autoComplete="username"
-                    required
+                    autoComplete="nickname"
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      clearFormError();
+                    }}
                     placeholder="admin"
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                   />
@@ -224,13 +377,10 @@ export default function AdminGate({
                     id="wjf-admin-password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={configured ? 'current-password' : 'new-password'}
-                    required
-                    minLength={configured ? undefined : 8}
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
-                      if (error) setError(null);
-                      onClearError?.();
+                      clearFormError();
                     }}
                     placeholder={configured ? 'Enter your password' : 'Minimum 8 characters'}
                     className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
@@ -258,17 +408,44 @@ export default function AdminGate({
                   >
                     Confirm Password
                   </label>
-                  <input
-                    id="wjf-admin-confirm"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    required
-                    minLength={8}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter password"
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                  />
+                  <div className="relative">
+                    <input
+                      id="wjf-admin-confirm"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value);
+                        clearFormError();
+                      }}
+                      placeholder="Re-enter password"
+                      className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'Hide confirm password' : 'Show confirm password'}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                  {(password.length > 0 || confirmPassword.length > 0) && (
+                    <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                      <span className={password.length >= 8 ? 'text-teal-700 font-medium' : ''}>
+                        {password.length >= 8 ? '8+ chars ready' : `${password.length}/8 chars minimum`}
+                      </span>
+                      {confirmPassword.length > 0 && (
+                        <span className={passwordsMatch ? 'text-teal-700 font-medium' : 'text-red-700 font-medium'}>
+                          {passwordsMatch ? 'Passwords match' : 'Passwords do not match'}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </>
@@ -285,10 +462,12 @@ export default function AdminGate({
                 type="text"
                 inputMode="numeric"
                 maxLength={6}
-                required
                 autoFocus
                 value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                onChange={(e) => {
+                  setTotpCode(e.target.value.replace(/\D/g, ''));
+                  clearFormError();
+                }}
                 placeholder="123456"
                 className="w-full px-3 py-2 text-base font-mono tracking-widest bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
               />
@@ -327,12 +506,34 @@ export default function AdminGate({
             )}
             {submitting
               ? 'Verifying...'
+              : recoveryMode && configured
+              ? 'Reset Password & Sign In'
               : mfaStep
               ? 'Verify MFA Code'
               : configured
               ? 'Sign In to WJF'
               : 'Create Admin Account & Launch'}
           </button>
+
+          {configured && !mfaStep && (hasDeletionSeedRecovery || recoveryMode) && (
+            <div className="pt-1 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setRecoveryMode((prev) => !prev);
+                  setPassword('');
+                  setConfirmPassword('');
+                  setDeletionSeedInput('');
+                  clearFormError();
+                }}
+                className="text-xs text-slate-600 hover:text-slate-900 underline"
+              >
+                {recoveryMode
+                  ? 'Back to Sign In'
+                  : 'Forgot password? Reset with 8-word Deletion Seed'}
+              </button>
+            </div>
+          )}
         </form>
 
         <div className="mt-6 bg-white border border-slate-200 rounded-lg p-4">

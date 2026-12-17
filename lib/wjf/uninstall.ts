@@ -5,7 +5,13 @@ import path from 'node:path';
 import { getSessionSecret, resetSessionSecret, verifyPassword } from './crypto';
 import { clearAllRateLimits } from './rate-limit';
 import { exportToPostgresSql } from './sql-engine';
-import { getDataDir, readStorageFile, resetInMemoryState } from './store';
+import {
+  getBackupStateFilePath,
+  getDataDir,
+  getStateFilePath,
+  readStorageFile,
+  resetInMemoryState,
+} from './store';
 import { stopCloudflaredTunnelSync } from './tunnel';
 import type { WjfState } from './types';
 import { createZipArchive, type ZipEntryInput } from './zip';
@@ -113,14 +119,18 @@ export function getServerBackupDir(): string {
   }
 }
 
-export function buildFullBackupArchive(state: WjfState): {
+export function buildFullBackupArchive(
+  state: WjfState,
+  options: { prefix?: string; includeRawDisasterState?: boolean } = {}
+): {
   buffer: Buffer;
   fileName: string;
   serverDir: string;
   serverFilePath: string;
 } {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const fileName = `wjf-full-backup-${timestamp}.zip`;
+  const prefix = (options.prefix || 'wjf-full-backup').replace(/[^a-zA-Z0-9._-]/g, '-');
+  const fileName = `${prefix}-${timestamp}.zip`;
   const entries: ZipEntryInput[] = [];
 
   const portableState = {
@@ -178,11 +188,37 @@ export function buildFullBackupArchive(state: WjfState): {
     }
   }
 
+  if (options.includeRawDisasterState) {
+    entries.push({
+      name: 'raw/wjf-state.json',
+      data: Buffer.from(JSON.stringify(state, null, 2), 'utf8'),
+    });
+    const diskStatePath = getStateFilePath();
+    if (fs.existsSync(diskStatePath)) {
+      entries.push({
+        name: 'raw/wjf-state.disk.json',
+        data: fs.readFileSync(diskStatePath),
+      });
+    }
+    const bakPath = getBackupStateFilePath();
+    if (fs.existsSync(bakPath)) {
+      entries.push({
+        name: 'raw/wjf-state.bak.json',
+        data: fs.readFileSync(bakPath),
+      });
+    }
+  }
+
   const buffer = createZipArchive(entries);
   const serverDir = getServerBackupDir();
   fs.mkdirSync(serverDir, { recursive: true });
   const serverFilePath = path.join(serverDir, fileName);
   fs.writeFileSync(serverFilePath, buffer);
+  try {
+    fs.chmodSync(serverFilePath, 0o600);
+  } catch {
+    // ignore chmod error on non-POSIX filesystems
+  }
 
   return {
     buffer,
@@ -196,7 +232,7 @@ export function wipeWjfInstance(): void {
   stopCloudflaredTunnelSync();
   const dataDir = getDataDir();
   if (fs.existsSync(dataDir)) {
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 120 });
   }
   resetSessionSecret();
   resetInMemoryState();

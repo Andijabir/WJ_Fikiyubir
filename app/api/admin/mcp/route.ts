@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateAdmin } from '@/lib/wjf/auth';
 import {
-  launchCommittedProposal,
+  lookupChallengeProposal,
+  maybeRotateHandshakeEpoch,
   pullResponseCode,
-  verifyProposalCommitCode,
 } from '@/lib/wjf/mcp-handshake';
 import { normalizePublicBaseUrl } from '@/lib/wjf/mcp-transport';
 import { addNotification, getState, saveState } from '@/lib/wjf/store';
@@ -26,6 +26,42 @@ export async function POST(req: NextRequest) {
   }
   const state = getState();
 
+  if (body.action === 'lookup_challenge') {
+    try {
+      const { proposal, expiredChanged } = lookupChallengeProposal(
+        state,
+        String(body.challengeCode ?? '')
+      );
+      if (expiredChanged) {
+        saveState(state);
+      }
+      return NextResponse.json({
+        ok: true,
+        proposal: {
+          id: proposal.id,
+          title: proposal.title,
+          kind: proposal.kind,
+          payload: proposal.payload,
+          status: proposal.status,
+          challengeCode: proposal.challengeCode,
+          responseCode: proposal.responseCode,
+          createdAt: proposal.createdAt,
+          updatedAt: proposal.updatedAt,
+          expiresAt: proposal.expiresAt ?? null,
+          reviewedAt: proposal.reviewedAt ?? null,
+          failedResponseAttempts: proposal.failedResponseAttempts ?? 0,
+          committedAt: proposal.committedAt,
+          appliedSummary: proposal.appliedSummary,
+        },
+      });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Proposal lookup failed' },
+        { status: 404 }
+      );
+    }
+  }
+
   if (body.action === 'pull_response') {
     try {
       const { proposal, responseCode } = pullResponseCode(
@@ -40,59 +76,13 @@ export async function POST(req: NextRequest) {
         responseCode,
         title: proposal.title,
         kind: proposal.kind,
+        payload: proposal.payload,
+        expiresAt: proposal.expiresAt ?? null,
+        reviewedAt: proposal.reviewedAt ?? null,
       });
     } catch (err) {
       return NextResponse.json(
         { error: err instanceof Error ? err.message : 'Unable to pull response code' },
-        { status: 400 }
-      );
-    }
-  }
-
-  if (body.action === 'verify_commit') {
-    try {
-      const proposal = verifyProposalCommitCode(
-        state,
-        String(body.proposalId ?? ''),
-        String(body.commitCode ?? '')
-      );
-      return NextResponse.json({
-        ok: true,
-        proposalId: proposal.id,
-        title: proposal.title,
-        kind: proposal.kind,
-        payload: proposal.payload,
-      });
-    } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : 'Invalid commit code' },
-        { status: 400 }
-      );
-    }
-  }
-
-  if (body.action === 'accept_launch') {
-    try {
-      const proposal = launchCommittedProposal(
-        state,
-        String(body.proposalId ?? ''),
-        String(body.commitCode ?? '')
-      );
-      saveState(state);
-      addNotification({
-        category: 'security',
-        severity: 'info',
-        title: 'MCP Proposal Launched',
-        message: `${proposal.title}: ${proposal.appliedSummary ?? 'Applied to WJF'}`,
-      });
-      return NextResponse.json({
-        ok: true,
-        proposalId: proposal.id,
-        appliedSummary: proposal.appliedSummary,
-      });
-    } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : 'Launch failed' },
         { status: 400 }
       );
     }
@@ -103,8 +93,12 @@ export async function POST(req: NextRequest) {
     if (!proposal) {
       return NextResponse.json({ error: 'Proposal not found' }, { status: 404 });
     }
+    if (proposal.status === 'committed') {
+      return NextResponse.json({ error: 'Committed proposals cannot be rejected' }, { status: 400 });
+    }
     proposal.status = 'rejected';
     proposal.updatedAt = new Date().toISOString();
+    maybeRotateHandshakeEpoch(state);
     saveState(state);
     return NextResponse.json({ ok: true });
   }
@@ -247,6 +241,7 @@ export async function POST(req: NextRequest) {
     },
   };
 
+  maybeRotateHandshakeEpoch(state);
   saveState(state);
   if (previousMode !== 'full_authority' && state.mcp.mode === 'full_authority') {
     addNotification({

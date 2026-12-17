@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticateAdmin, extractBearerToken, hasAdminConfigured } from '@/lib/wjf/auth';
+import {
+  authenticateAdmin,
+  authenticateAdminCookie,
+  extractBearerToken,
+  hasAdminConfigured,
+} from '@/lib/wjf/auth';
 import {
   generateApiKey,
   hashPassword,
@@ -10,7 +15,7 @@ import {
 import { checkRateLimit, clearRateLimit, getClientIp, peekRateLimit } from '@/lib/wjf/rate-limit';
 import { addNotification, getState, saveState } from '@/lib/wjf/store';
 import { verifyTotpCode } from '@/lib/wjf/totp';
-import { generateDeletionSeed } from '@/lib/wjf/uninstall';
+import { generateDeletionSeed, verifyDeletionSeed } from '@/lib/wjf/uninstall';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,7 +55,8 @@ function clearSessionCookie(res: NextResponse, req: NextRequest): void {
 
 export async function GET(req: NextRequest) {
   const configured = hasAdminConfigured();
-  const session = authenticateAdmin(req);
+  const envPasswordActive = Boolean(process.env.WJF_ADMIN_PASSWORD?.trim());
+  const session = authenticateAdmin(req) ?? authenticateAdminCookie(req);
   const state = getState();
 
   let token: string | null = null;
@@ -69,6 +75,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       configured,
+      envPasswordActive,
+      hasDeletionSeedRecovery: Boolean(state.admin?.deletionSeedHash) && !envPasswordActive,
       authenticated: Boolean(session),
       token,
       admin: session
@@ -85,10 +93,12 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   let body: {
-    action?: 'setup' | 'login' | 'logout' | 'revoke_all';
+    action?: 'setup' | 'login' | 'logout' | 'revoke_all' | 'reset_password';
     email?: string;
     username?: string;
     password?: string;
+    newPassword?: string;
+    deletionSeed?: string;
     totpCode?: string;
   };
 
@@ -140,25 +150,6 @@ export async function POST(req: NextRequest) {
     clearSessionCookie(res, req);
     return res;
   }
-
-  const failBucketKey = `admin:session:fail:${getClientIp(req)}`;
-  const rl = peekRateLimit(failBucketKey, 10, 5 * 60_000);
-  if (!rl.allowed) {
-    if (hasAdminConfigured()) {
-      addNotification({
-        category: 'security',
-        severity: 'warning',
-        title: 'Admin Login Rate Limit Triggered',
-        message: 'Multiple failed admin authentication attempts were throttled.',
-      });
-    }
-    return NextResponse.json(
-      { error: 'Too many failed authentication attempts. Wait a few minutes before retrying.' },
-      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
-    );
-  }
-
-  const recordFailure = () => checkRateLimit(failBucketKey, 10, 5 * 60_000);
 
   const state = getState();
 
@@ -236,6 +227,87 @@ export async function POST(req: NextRequest) {
     return res;
   }
 
+  const emailInput = (body.email ?? '').trim().toLowerCase();
+  const failBucketKey = `admin:session:fail:${getClientIp(req)}:${emailInput || 'default'}`;
+  const rl = peekRateLimit(failBucketKey, 10, 5 * 60_000);
+  if (!rl.allowed) {
+    if (hasAdminConfigured()) {
+      addNotification({
+        category: 'security',
+        severity: 'warning',
+        title: 'Admin Login Rate Limit Triggered',
+        message: 'Multiple failed admin authentication attempts were throttled.',
+      });
+    }
+    return NextResponse.json(
+      { error: 'Too many failed authentication attempts. Wait a few minutes before retrying.' },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+    );
+  }
+
+  const recordFailure = () => checkRateLimit(failBucketKey, 10, 5 * 60_000);
+
+  if (action === 'reset_password') {
+    const envOverride = process.env.WJF_ADMIN_PASSWORD?.trim();
+    if (envOverride) {
+      return NextResponse.json(
+        { error: 'Password recovery is disabled while WJF_ADMIN_PASSWORD is set on the server.' },
+        { status: 400 }
+      );
+    }
+    if (!state.admin || !state.admin.deletionSeedHash) {
+      return NextResponse.json(
+        { error: 'No admin account with a Deletion Seed exists on this server.' },
+        { status: 400 }
+      );
+    }
+    const seed = String(body.deletionSeed ?? '');
+    const nextPass = String(body.newPassword ?? body.password ?? '');
+    if (nextPass.length < 8) {
+      return NextResponse.json(
+        { error: 'New admin password must be at least 8 characters' },
+        { status: 400 }
+      );
+    }
+    if (!verifyDeletionSeed(seed, state.admin.deletionSeedHash)) {
+      recordFailure();
+      return NextResponse.json(
+        { error: 'Invalid 8-word Deletion Seed. Check word spacing and order.' },
+        { status: 403 }
+      );
+    }
+
+    clearRateLimit(failBucketKey);
+    state.admin.passwordHash = hashPassword(nextPass);
+    state.admin.lastLoginAt = new Date().toISOString();
+    state.sessionVersion = (state.sessionVersion ?? 1) + 1;
+    state.revokedSessionIds = [];
+    saveState(state);
+    addNotification({
+      category: 'security',
+      severity: 'warning',
+      title: 'Admin Password Reset via Deletion Seed',
+      message: `Password updated for ${state.admin.email}; prior sessions were revoked.`,
+    });
+
+    const token = signToken(
+      {
+        sub: 'wjf_admin',
+        email: state.admin.email,
+        role: 'wjf_admin',
+        sv: state.sessionVersion,
+      },
+      60 * 60 * 24
+    );
+    const res = NextResponse.json({
+      ok: true,
+      token,
+      admin: { email: state.admin.email, username: state.admin.username },
+    });
+    attachSessionCookie(res, req, token);
+    return res;
+  }
+
   // Login flow
   if (!hasAdminConfigured()) {
     return NextResponse.json(
@@ -244,7 +316,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const emailInput = (body.email ?? '').trim().toLowerCase();
   const password = body.password ?? '';
   if (!password) {
     return NextResponse.json({ error: 'Password is required' }, { status: 400 });
@@ -254,7 +325,7 @@ export async function POST(req: NextRequest) {
   if (envOverride) {
     if (password !== envOverride) {
       recordFailure();
-      return NextResponse.json({ error: 'Invalid admin credentials' }, { status: 401 });
+      return NextResponse.json({ error: 'Invalid admin email/username or password' }, { status: 401 });
     }
     if (state.admin?.mfa?.enabled) {
       const code = (body.totpCode ?? '').trim();
@@ -295,7 +366,7 @@ export async function POST(req: NextRequest) {
 
   if (!emailMatches || !verifyPassword(password, state.admin.passwordHash)) {
     recordFailure();
-    return NextResponse.json({ error: 'Invalid admin credentials' }, { status: 401 });
+    return NextResponse.json({ error: 'Invalid admin email/username or password' }, { status: 401 });
   }
 
   if (state.admin.mfa?.enabled) {

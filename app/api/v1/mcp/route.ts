@@ -594,7 +594,7 @@ async function dispatchMcpRpc(
       tools.push({
         name: 'propose_change',
         description:
-          'Write/Propose: submit a function, sql, gateway_route, or storage_delete proposal. Returns a 6-character challengeCode for user confirmation.',
+          'Write/Propose: submit a function, sql, gateway_route, or storage_delete proposal. Returns a 6-character challengeCode. The user reviews your exact proposed code in WJF before issuing a 6-character responseCode.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -608,7 +608,7 @@ async function dispatchMcpRpc(
       tools.push({
         name: 'submit_response',
         description:
-          'Write/Propose: submit the 6-character responseCode from WJF for a challengeCode to obtain the 6-character commitCode.',
+          'Write/Propose: submit the 6-character responseCode from the user for a challengeCode to verify and commit the reviewed change directly to WJF.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1119,7 +1119,8 @@ async function dispatchMcpRpc(
                     status: 'awaiting_response',
                     proposalId: proposal.id,
                     challengeCode: proposal.challengeCode,
-                    nextStep: `Tell the user this 6-character challenge code "${proposal.challengeCode}". Ask them to pull the response code in WJF MCP Bridge and send it back to you for submit_response.`,
+                    expiresAt: proposal.expiresAt,
+                    nextStep: `Give the user this 6-character challenge code "${proposal.challengeCode}". In WJF MCP Bridge they can inspect your full proposed code and generate the 6-character responseCode to return to you for submit_response.`,
                   },
                   null,
                   2
@@ -1149,12 +1150,37 @@ async function dispatchMcpRpc(
         });
       }
       try {
-        const { proposal, commitCode } = submitChallengeResponse(
+        const outcome = submitChallengeResponse(
           state,
           String(args.challengeCode ?? ''),
           String(args.responseCode ?? '')
         );
+        if (!outcome.ok) {
+          if (outcome.stateChanged) {
+            saveState(state);
+          }
+          if (outcome.locked) {
+            addNotification({
+              category: 'security',
+              severity: 'warning',
+              title: 'MCP Proposal Locked',
+              message: outcome.error,
+            });
+          }
+          return NextResponse.json({
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32602, message: outcome.error },
+          });
+        }
+
         saveState(state);
+        addNotification({
+          category: 'security',
+          severity: 'info',
+          title: 'MCP Proposal Committed',
+          message: `${outcome.proposal.title}: ${outcome.appliedSummary}`,
+        });
         recordAnalytics({
           method: 'POST',
           path: '/api/v1/mcp#submit_response',
@@ -1171,10 +1197,13 @@ async function dispatchMcpRpc(
                 type: 'text',
                 text: JSON.stringify(
                   {
-                    status: 'awaiting_commit',
-                    proposalId: proposal.id,
-                    commitCode,
-                    nextStep: `Give the user this 6-character commit code "${commitCode}". Only the user can enter it in WJF, review the launch warning, and accept to deploy.`,
+                    status: 'committed',
+                    applied: true,
+                    proposalId: outcome.proposal.id,
+                    challengeCode: outcome.proposal.challengeCode,
+                    title: outcome.proposal.title,
+                    kind: outcome.proposal.kind,
+                    appliedSummary: outcome.appliedSummary,
                   },
                   null,
                   2
@@ -1187,7 +1216,7 @@ async function dispatchMcpRpc(
         return NextResponse.json({
           jsonrpc: '2.0',
           id,
-          error: { code: -32602, message: err instanceof Error ? err.message : 'Challenge failed' },
+          error: { code: -32602, message: err instanceof Error ? err.message : 'Commit failed' },
         });
       }
     }

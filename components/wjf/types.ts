@@ -18,6 +18,9 @@ import type {
   StorageObject,
   TerminalSession,
   TunnelStatus,
+  UpdateConfig,
+  UpdateHistoryEntry,
+  UpdateReleaseInfo,
   WebhookRule,
 } from '@/lib/wjf/types';
 
@@ -29,12 +32,14 @@ export type NavSectionId =
   | 'functions'
   | 'gateway'
   | 'mcp'
+  | 'payments'
   | 'analytics'
   | 'server'
   | 'terminal'
   | 'tokens'
   | 'notifications'
   | 'retention'
+  | 'updates'
   | 'security';
 
 export interface SafeAppUser {
@@ -54,6 +59,10 @@ export interface SafeApiToken {
   prefix: string;
   createdAt: string;
   lastUsedAt: string | null;
+  expiresAt: string | null;
+  usageCount: number;
+  lastRotatedAt: string | null;
+  note: string;
   revoked: boolean;
 }
 
@@ -86,12 +95,27 @@ export interface OverviewData {
   analytics: AnalyticsEvent[];
   apiTokens: SafeApiToken[];
   mcp: McpConfig;
+  mcpHandshake?: SafeMcpHandshakeStatus;
   tunnel: TunnelStatus;
   mcpProposals: SafeMcpProposal[];
   notifications: NotificationItem[];
   webhooks: WebhookRule[];
   retentionPolicies: RetentionPolicy[];
   terminalSessions: TerminalSession[];
+  updateConfig?: UpdateConfig;
+  wjfVersion?: string;
+  releaseStage?: string;
+}
+
+export type { UpdateConfig, UpdateHistoryEntry, UpdateReleaseInfo };
+
+export interface SafeMcpHandshakeStatus {
+  epochId: number;
+  rotatedAt: string;
+  nextRotationAt: string;
+  rotationIntervalHours: number;
+  activePayloadCount: number;
+  rotationDeferred: boolean;
 }
 
 export interface SafeMcpProposal {
@@ -104,6 +128,9 @@ export interface SafeMcpProposal {
   responseCode: string | null;
   createdAt: string;
   updatedAt: string;
+  expiresAt: string | null;
+  reviewedAt: string | null;
+  failedResponseAttempts: number;
   committedAt: string | null;
   appliedSummary?: string;
 }

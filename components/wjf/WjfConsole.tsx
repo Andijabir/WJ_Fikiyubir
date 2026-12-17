@@ -5,11 +5,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Activity,
+  ArrowUpCircle,
   BarChart3,
   Bell,
   Bot,
   Clock,
   Code2,
+  CreditCard,
   Database,
   FolderOpen,
   KeyRound,
@@ -24,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME } from '@/lib/wjf/license';
-import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
+import { compareSemver, WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 import type { NavSectionId, OverviewData } from './types';
 import OverviewSection from './OverviewSection';
 import AuthSection from './AuthSection';
@@ -33,12 +35,14 @@ import StorageSection from './StorageSection';
 import FunctionsSection from './FunctionsSection';
 import GatewaySection from './GatewaySection';
 import McpSection from './McpSection';
+import PaymentGatewaySection from './PaymentGatewaySection';
 import AnalyticsSection from './AnalyticsSection';
 import ServerStatusSection from './ServerStatusSection';
 import TerminalSection from './TerminalSection';
 import TokensSection from './TokensSection';
 import NotificationsSection from './NotificationsSection';
 import RetentionSection from './RetentionSection';
+import UpdatesSection from './UpdatesSection';
 import SecuritySection from './SecuritySection';
 import type { IssuedTokenSecret } from './TokenOnboardingGate';
 
@@ -74,6 +78,7 @@ const NAV_GROUPS: Array<{
       { id: 'functions', title: 'Functions', icon: Code2 },
       { id: 'gateway', title: 'Gateway', icon: Network },
       { id: 'mcp', title: 'MCP Bridge', icon: Bot },
+      { id: 'payments', title: 'Payment Gateway', icon: CreditCard },
     ],
   },
   {
@@ -90,6 +95,7 @@ const NAV_GROUPS: Array<{
       { id: 'tokens', title: 'API Tokens', icon: KeyRound },
       { id: 'notifications', title: 'Notifications', icon: Bell },
       { id: 'retention', title: 'Data Retention', icon: Clock },
+      { id: 'updates', title: 'Updates', icon: ArrowUpCircle },
       { id: 'security', title: 'Security & Uninstall', icon: ShieldCheck },
     ],
   },
@@ -143,6 +149,10 @@ export default function WjfConsole({
   }, [onRefresh]);
 
   const unreadCount = data.notifications.filter((n) => !n.read).length;
+  const hasScannedUpdate = Boolean(
+    data.updateConfig?.lastKnownLatest &&
+      compareSemver(data.updateConfig.lastKnownLatest.version, WJF_STUDIO_VERSION) > 0
+  );
 
   const activeTitle =
     NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === activeSection)?.title ??
@@ -268,6 +278,11 @@ export default function WjfConsole({
                     {item.id === 'notifications' && unreadCount > 0 && (
                       <span className="font-mono text-[11px] tabular-nums text-teal-700 font-semibold">
                         {unreadCount}
+                      </span>
+                    )}
+                    {item.id === 'updates' && hasScannedUpdate && (
+                      <span className="font-mono text-[10px] text-amber-800 font-semibold">
+                        v{data.updateConfig?.lastKnownLatest?.version}
                       </span>
                     )}
                   </button>
@@ -432,6 +447,7 @@ export default function WjfConsole({
                 onAdminAction={handleAdminAction}
               />
             )}
+            {activeSection === 'payments' && <PaymentGatewaySection />}
             {activeSection === 'analytics' && <AnalyticsSection data={data} />}
             {activeSection === 'server' && (
               <ServerStatusSection authToken={authToken} />
@@ -459,6 +475,13 @@ export default function WjfConsole({
                 data={data}
                 onAdminAction={handleAdminAction}
                 onDownloadExport={handleDownloadExport}
+              />
+            )}
+            {activeSection === 'updates' && (
+              <UpdatesSection
+                data={data}
+                authToken={authToken}
+                onRefresh={onRefresh}
               />
             )}
             {activeSection === 'security' && (

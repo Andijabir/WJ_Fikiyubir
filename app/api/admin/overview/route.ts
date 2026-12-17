@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateAdmin } from '@/lib/wjf/auth';
-import { checkPostgresStatus, getState } from '@/lib/wjf/store';
+import {
+  getSafeHandshakeStatus,
+  maybeRotateHandshakeEpoch,
+} from '@/lib/wjf/mcp-handshake';
+import {
+  checkPostgresStatus,
+  createDefaultUpdateConfig,
+  getState,
+  saveState,
+} from '@/lib/wjf/store';
 import { getTunnelStatus } from '@/lib/wjf/tunnel';
+import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +22,10 @@ export async function GET(req: NextRequest) {
   }
 
   const state = getState();
+  const handshakeSync = maybeRotateHandshakeEpoch(state);
+  if (handshakeSync.changed) {
+    saveState(state);
+  }
   const postgres = await checkPostgresStatus();
 
   return NextResponse.json({
@@ -51,9 +65,14 @@ export async function GET(req: NextRequest) {
       prefix: t.prefix,
       createdAt: t.createdAt,
       lastUsedAt: t.lastUsedAt,
+      expiresAt: t.expiresAt ?? null,
+      usageCount: t.usageCount ?? 0,
+      lastRotatedAt: t.lastRotatedAt ?? null,
+      note: t.note ?? '',
       revoked: t.revoked,
     })),
     mcp: state.mcp,
+    mcpHandshake: getSafeHandshakeStatus(state),
     tunnel: getTunnelStatus(),
     mcpProposals: state.mcpProposals.map((p) => ({
       id: p.id,
@@ -65,6 +84,9 @@ export async function GET(req: NextRequest) {
       responseCode: p.responseCode,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
+      expiresAt: p.expiresAt ?? null,
+      reviewedAt: p.reviewedAt ?? null,
+      failedResponseAttempts: p.failedResponseAttempts ?? 0,
       committedAt: p.committedAt,
       appliedSummary: p.appliedSummary,
     })),
@@ -72,5 +94,8 @@ export async function GET(req: NextRequest) {
     webhooks: state.webhooks,
     retentionPolicies: state.retentionPolicies,
     terminalSessions: state.terminalSessions,
+    updateConfig: state.updateConfig ?? createDefaultUpdateConfig(),
+    wjfVersion: WJF_STUDIO_VERSION,
+    releaseStage: WJF_RELEASE_STAGE,
   }, { headers: { 'Cache-Control': 'no-store' } });
 }

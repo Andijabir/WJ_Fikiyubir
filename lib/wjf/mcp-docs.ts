@@ -20,11 +20,10 @@ export function getWjfMcpDocSections(baseUrl?: string): WjfMcpDocsSections {
     '## 1. Authority Modes, Censored Mode & Transports',
     '',
     '- **read_only**: Inspect schema (`SHOW TABLES`, `SELECT`), buckets, functions, gateway routes, analytics, and server health. All mutating tools (`propose_change`, `apply_change`, `invoke_function`, `delete_storage_object`, `wjf retention run`, `rm`) are rejected.',
-    '- **read_propose**: AI calls `propose_change({ kind, title, payload })` and receives a 6-character `challengeCode` (e.g. `azx9jo`).',
+    '- **read_propose**: AI calls `propose_change({ kind, title, payload })` and receives a 6-character `challengeCode` (e.g. `azx9jo`). Proposals expire after 15 minutes and lock after 5 invalid response guesses. The handshake signing secret rotates automatically once every 12 hours when no proposal payload is active (deferred while a proposal awaits review), and the derived `responseCode` is always distinct from `challengeCode`.',
     '  1. Share the 6-char `challengeCode` with the WJF admin.',
-    '  2. Admin enters `challengeCode` in **MCP Bridge -> Read & Propose Handshake** and clicks **Pull Response Code** to generate a 6-char `responseCode`.',
-    '  3. Admin gives `responseCode` back to the AI; AI calls `submit_response({ challengeCode, responseCode })` and receives a 6-char `commitCode`.',
-    '  4. Admin enters `commitCode` in WJF, clicks **Commit**, inspects the SQL/code/action payload inline via **View Payload**, and clicks **Accept Warning & Launch**.',
+    '  2. Admin enters `challengeCode` in **MCP Bridge -> Read & Propose**, inspects the full proposed code/SQL/route/delete payload before approval, and clicks **Approve Review & Generate Response Code** to receive the 6-char `responseCode`.',
+    '  3. Admin gives `responseCode` back to the AI; AI calls `submit_response({ challengeCode, responseCode })` which verifies the code and commits the reviewed change directly to WJF.',
     '- **full_authority**: AI calls `apply_change({ kind, title, payload })` (or `propose_change`) or `delete_storage_object({ bucket, key })` to apply SQL changes, deploy functions, add gateway routes, or delete storage objects immediately without challenge codes.',
     '- **Censored Mode (`censored: true`)**: AI can read schemas and author code/DDL, while table row strings/URLs, auth user emails, storage keys, analytics paths, and notification bodies are redacted. `WHERE` and `SUBSTR` probing queries are blocked to prevent data exfiltration.',
     '',
@@ -133,7 +132,7 @@ export function getWjfMcpDocSections(baseUrl?: string): WjfMcpDocsSections {
     '  - Call MCP tool `delete_storage_object({ bucket: "public-assets", key: "wjf-sample-banner.svg" })`, OR',
     '  - Call `apply_change({ kind: "storage_delete", title: "...", payload: { bucket: "public-assets", key: "wjf-sample-banner.svg" } })`, OR',
     '  - Run `rm -rf public-assets/wjf-sample-banner.svg` or `wjf storage rm public-assets/wjf-sample-banner.svg` inside `run_terminal`.',
-    '- **Option C — Approve a single delete in `read_propose` mode**: AI calls `propose_change({ kind: "storage_delete", title: "...", payload: { bucket, key } })`, then completes the 6-char Challenge -> Response -> Commit handshake with the admin.',
+    '- **Option C — Approve a single delete in `read_propose` mode**: AI calls `propose_change({ kind: "storage_delete", title: "...", payload: { bucket, key } })`, admin reviews the target and generates the 6-char `responseCode`, and AI commits with `submit_response`.',
     '- **Host Sandbox Rule**: Operating-system paths and wildcards (`rm -rf /`, `/etc`, `..`, `*`) are always rejected with exit code `403`. `rm` only targets objects inside `<bucket>/<key>`.',
   ].join('\n');
 

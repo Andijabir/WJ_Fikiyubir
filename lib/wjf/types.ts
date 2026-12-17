@@ -130,6 +130,10 @@ export interface ApiToken {
   keyHash: string;
   createdAt: string;
   lastUsedAt: string | null;
+  expiresAt?: string | null;
+  usageCount?: number;
+  lastRotatedAt?: string | null;
+  note?: string;
   revoked: boolean;
 }
 
@@ -141,7 +145,8 @@ export type McpProposalStatus =
   | 'awaiting_response'
   | 'awaiting_commit'
   | 'committed'
-  | 'rejected';
+  | 'rejected'
+  | 'expired';
 
 export interface McpProposal {
   id: string;
@@ -171,6 +176,9 @@ export interface McpProposal {
   commitCodeHash: string | null;
   createdAt: string;
   updatedAt: string;
+  expiresAt?: string;
+  reviewedAt?: string | null;
+  failedResponseAttempts?: number;
   committedAt: string | null;
   appliedSummary?: string;
 }
@@ -248,6 +256,50 @@ export interface TerminalSession {
   }>;
 }
 
+export interface McpHandshakeEpoch {
+  epochId: number;
+  secret: string;
+  rotatedAt: string;
+  nextRotationAt: string;
+  rotationCount: number;
+}
+
+export interface UpdateReleaseInfo {
+  version: string;
+  stage: string;
+  releasedAt: string;
+  title: string;
+  summary: string;
+  changes: string[];
+  dataPreservation: string;
+  sourceUrl?: string;
+}
+
+export interface UpdateHistoryEntry {
+  id: string;
+  timestamp: string;
+  action: 'scan' | 'manual_update' | 'auto_update' | 'backup';
+  fromVersion: string;
+  toVersion: string;
+  status: 'up_to_date' | 'update_available' | 'applied' | 'host_action_required' | 'failed';
+  verifiedAsIs: boolean;
+  backupPath?: string;
+  message: string;
+}
+
+export interface UpdateConfig {
+  mode: 'manual' | 'automatic';
+  autoCheck: boolean;
+  channel: 'stable' | 'beta';
+  repoUrl: string;
+  branch: string;
+  lastCheckedAt: string | null;
+  lastScanError: string | null;
+  lastKnownLatest: UpdateReleaseInfo | null;
+  lastAppliedVersion: string | null;
+  history: UpdateHistoryEntry[];
+}
+
 export interface WjfState {
   version: number;
   sessionVersion?: number;
@@ -266,9 +318,11 @@ export interface WjfState {
   analytics: AnalyticsEvent[];
   apiTokens: ApiToken[];
   mcp: McpConfig;
+  mcpHandshake?: McpHandshakeEpoch;
   mcpProposals: McpProposal[];
   notifications: NotificationItem[];
   webhooks: WebhookRule[];
   retentionPolicies: RetentionPolicy[];
   terminalSessions: TerminalSession[];
+  updateConfig?: UpdateConfig;
 }

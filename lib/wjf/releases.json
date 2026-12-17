@@ -1,0 +1,41 @@
+[
+  {
+    "version": "0.12.0",
+    "stage": "BETA",
+    "releasedAt": "2026-12-16",
+    "title": "MCP 12-Hour Handshake Rotation, Admin Recovery & Payment Stub",
+    "summary": "Rotates MCP Read & Propose handshake secrets every 12 hours when idle, improves admin setup/login/recovery reliability, and adds API token controls.",
+    "changes": [
+      "Added 12-hour idle MCP handshake secret rotation (pauses automatically when active proposals await review; guarantees responseCode differs from challengeCode).",
+      "Hardened admin session detection, rate-limit scoping, and 8-word Deletion Seed password reset.",
+      "Added API token expiration, rotation, usage counters, and Payment Gateway notice stub."
+    ],
+    "dataPreservation": "Preserves all .wjf-data tables, rows, storage files, edge functions, gateway routes, users, tokens, and secrets AS IS."
+  },
+  {
+    "version": "0.11.0",
+    "stage": "BETA",
+    "releasedAt": "2026-12-15",
+    "title": "Subprocess Edge Isolation, SSRF Guards & MCP-Only Tunnel Proxy",
+    "summary": "Replaces in-process function evaluation with Node --permission child processes, adds DNS-rebinding SSRF protection, and locks tunnels to MCP endpoints.",
+    "changes": [
+      "Executed edge functions in ephemeral Node --permission child processes with empty env and blocked outbound network egress.",
+      "Added DNS lookup-time IP validation, IPv6/IPv4-mapped metadata blocking, and manual redirect validation in safeExternalFetch().",
+      "Restricted Cloudflared quick tunnels behind an MCP-only reverse proxy and added SHA-256 verification to install.sh."
+    ],
+    "dataPreservation": "Preserves all .wjf-data tables, rows, storage files, edge functions, and admin accounts AS IS."
+  },
+  {
+    "version": "0.10.0",
+    "stage": "BETA",
+    "releasedAt": "2026-12-14",
+    "title": "Review-First MCP Handshake, Expanded SQL Engine & Censored Mode Guards",
+    "summary": "Enables code review before issuing MCP response codes, expands embedded SQL support, and blocks Censored Mode WHERE/SUBSTR inference probes.",
+    "changes": [
+      "Added pre-approval code inspection in Read & Propose before generating 6-character response codes.",
+      "Expanded embedded SQL dialect with ORDER BY, UPDATE, ALTER TABLE ADD COLUMN, and DROP TABLE.",
+      "Added 15-minute proposal TTL, 5-attempt lockout, and quote-aware SQL lexer guards."
+    ],
+    "dataPreservation": "Migrates legacy table policies safely without altering stored rows or buckets."
+  }
+]

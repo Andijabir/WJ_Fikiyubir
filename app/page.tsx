@@ -17,12 +17,14 @@ const VALID_SECTIONS: ReadonlySet<NavSectionId> = new Set([
   'functions',
   'gateway',
   'mcp',
+  'payments',
   'analytics',
   'server',
   'terminal',
   'tokens',
   'notifications',
   'retention',
+  'updates',
   'security',
 ]);
 
@@ -50,35 +52,41 @@ function writeStoredSection(section: NavSectionId | null): void {
 }
 
 function readStoredToken(): string | null {
+  if (typeof window === 'undefined') return null;
   try {
-    if (typeof window === 'undefined') return null;
-    return (
-      window.localStorage.getItem(TOKEN_STORAGE_KEY) ??
-      window.sessionStorage.getItem(TOKEN_STORAGE_KEY)
-    );
+    const local = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (local) return local;
+  } catch {
+    // Ignore localStorage restrictions
+  }
+  try {
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
   } catch {
     return null;
   }
 }
 
 function writeStoredToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
   try {
-    if (typeof window === 'undefined') return;
-    if (token) {
-      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
+    if (token) window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else window.localStorage.removeItem(TOKEN_STORAGE_KEY);
   } catch {
-    // Ignore storage restriction errors
+    // Ignore localStorage restrictions
+  }
+  try {
+    if (token) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore sessionStorage restrictions
   }
 }
 
 export default function HomePage() {
   const [checking, setChecking] = useState(true);
   const [configured, setConfigured] = useState(false);
+  const [envPasswordActive, setEnvPasswordActive] = useState(false);
+  const [hasDeletionSeedRecovery, setHasDeletionSeedRecovery] = useState(false);
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [onboardingSecrets, setOnboardingSecrets] = useState<{
     starterApiKey: string | null;
@@ -141,6 +149,8 @@ export default function HomePage() {
       const data = await res.json().catch(() => ({}));
       setOrigin(currentOrigin);
       setConfigured(Boolean(data.configured));
+      setEnvPasswordActive(Boolean(data.envPasswordActive));
+      setHasDeletionSeedRecovery(Boolean(data.hasDeletionSeedRecovery));
       if (data.authenticated && typeof data.token === 'string' && data.token) {
         writeStoredToken(data.token);
         setAuthToken(data.token);
@@ -256,6 +266,8 @@ export default function HomePage() {
     return (
       <AdminGate
         configured={configured}
+        envPasswordActive={envPasswordActive}
+        hasDeletionSeedRecovery={hasDeletionSeedRecovery}
         origin={origin}
         externalError={authError}
         serverBackupNotice={lastServerBackupPath}

@@ -44,6 +44,13 @@ function isAdminSessionActive(payload: SessionPayload | null): payload is Sessio
   return true;
 }
 
+export function authenticateAdminCookie(req: NextRequest): SessionPayload | null {
+  const cookieToken = req.cookies.get('wjf_admin_session')?.value;
+  if (!cookieToken) return null;
+  const payload = verifyToken(cookieToken);
+  return isAdminSessionActive(payload) ? payload : null;
+}
+
 export function authenticateAdmin(req: NextRequest): SessionPayload | null {
   const bearer = extractBearerToken(req);
   if (bearer) {
@@ -78,6 +85,15 @@ export function authenticateAdmin(req: NextRequest): SessionPayload | null {
   return isAdminSessionActive(payload) ? payload : null;
 }
 
+export function isTokenExpired(
+  token: Pick<ApiToken, 'expiresAt'>,
+  nowMs = Date.now()
+): boolean {
+  if (!token.expiresAt) return false;
+  const expMs = Date.parse(token.expiresAt);
+  return Number.isFinite(expMs) && expMs <= nowMs;
+}
+
 export function authenticateApiKey(
   req: NextRequest,
   allowedScopes?: ApiKeyScope[]
@@ -98,20 +114,25 @@ export function authenticateApiKey(
 
   const hashed = hashApiKey(rawKey);
   const state = getState();
-  const matched = state.apiTokens.find((t) => !t.revoked && t.keyHash === hashed);
+  const matched = state.apiTokens.find((t) => t.keyHash === hashed);
   if (!matched) {
-    return { ok: false, error: 'Invalid or revoked API key' };
+    return { ok: false, error: 'Invalid API key' };
+  }
+  if (matched.revoked) {
+    return { ok: false, error: 'API key has been revoked' };
+  }
+
+  const nowMs = Date.now();
+  if (isTokenExpired(matched, nowMs)) {
+    return { ok: false, error: 'API token has expired' };
   }
 
   if (allowedScopes && !allowedScopes.includes(matched.scope) && matched.scope !== 'service_role') {
     return { ok: false, error: `Token scope "${matched.scope}" lacks permission for this endpoint` };
   }
 
-  const nowMs = Date.now();
-  const prevMs = matched.lastUsedAt ? Date.parse(matched.lastUsedAt) : 0;
-  if (!Number.isFinite(prevMs) || nowMs - prevMs >= 60_000) {
-    matched.lastUsedAt = new Date(nowMs).toISOString();
-    saveState(state);
-  }
+  matched.usageCount = (matched.usageCount ?? 0) + 1;
+  matched.lastUsedAt = new Date(nowMs).toISOString();
+  saveState(state);
   return { ok: true, token: matched, viaAdmin: false };
 }

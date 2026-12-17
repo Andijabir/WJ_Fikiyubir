@@ -47,6 +47,14 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const updateParam = req.nextUrl.searchParams.get('update');
+  if (updateParam !== null && updateParam !== '1' && updateParam !== '0') {
+    return NextResponse.json(
+      { error: 'Invalid update parameter: expected 1 or 0' },
+      { status: 400 }
+    );
+  }
+
   const scriptPath = path.join(process.cwd(), 'public', 'install.sh');
   let content = '';
   if (fs.existsSync(scriptPath)) {
@@ -76,6 +84,8 @@ export async function GET(req: NextRequest) {
 
   if (uninstallParam === '1') {
     rendered = rendered.replace('ACTION="install"', () => 'ACTION="uninstall"');
+  } else if (updateParam === '1') {
+    rendered = rendered.replace('ACTION="install"', () => 'ACTION="update"');
   }
 
   const sha256 = crypto.createHash('sha256').update(rendered, 'utf8').digest('hex');
