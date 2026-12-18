@@ -19,6 +19,8 @@ import { generateDeletionSeed, verifyDeletionSeed } from '@/lib/wjf/uninstall';
 
 export const dynamic = 'force-dynamic';
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 function isHttpsRequest(req: NextRequest): boolean {
   const forwarded = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
   return forwarded === 'https' || req.nextUrl.protocol === 'https:';
@@ -162,15 +164,19 @@ export async function POST(req: NextRequest) {
     }
 
     const email = (body.email ?? '').trim().toLowerCase();
-    const username = (body.username ?? 'admin').trim() || 'admin';
-    const password = body.password ?? '';
+    const rawUsername = (body.username ?? 'admin').trim();
+    const username = (rawUsername || 'admin').replace(/\s+/g, '_').slice(0, 48);
+    const password = String(body.password ?? '');
 
-    if (!email || !email.includes('@')) {
-      return NextResponse.json({ error: 'Valid admin email is required' }, { status: 400 });
-    }
-    if (password.length < 8) {
+    if (!EMAIL_RE.test(email)) {
       return NextResponse.json(
-        { error: 'Admin password must be at least 8 characters' },
+        { error: 'Enter a valid admin email address (for example, you@domain.com)' },
+        { status: 400 }
+      );
+    }
+    if (password.length < 8 || password.trim().length === 0) {
+      return NextResponse.json(
+        { error: 'Admin password must be at least 8 non-empty characters' },
         { status: 400 }
       );
     }
@@ -263,9 +269,9 @@ export async function POST(req: NextRequest) {
     }
     const seed = String(body.deletionSeed ?? '');
     const nextPass = String(body.newPassword ?? body.password ?? '');
-    if (nextPass.length < 8) {
+    if (nextPass.length < 8 || nextPass.trim().length === 0) {
       return NextResponse.json(
-        { error: 'New admin password must be at least 8 characters' },
+        { error: 'New admin password must be at least 8 non-empty characters' },
         { status: 400 }
       );
     }
@@ -277,7 +283,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const ip = getClientIp(req);
     clearRateLimit(failBucketKey);
+    clearRateLimit(`admin:session:fail:${ip}:${state.admin.email.toLowerCase()}`);
+    clearRateLimit(`admin:session:fail:${ip}:${state.admin.username.toLowerCase()}`);
     state.admin.passwordHash = hashPassword(nextPass);
     state.admin.lastLoginAt = new Date().toISOString();
     state.sessionVersion = (state.sessionVersion ?? 1) + 1;
@@ -359,8 +368,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Admin account missing' }, { status: 401 });
   }
 
+  if (!emailInput) {
+    return NextResponse.json({ error: 'Admin email or username is required' }, { status: 400 });
+  }
+
   const emailMatches =
-    !emailInput ||
     emailInput === state.admin.email.toLowerCase() ||
     emailInput === state.admin.username.toLowerCase();
 

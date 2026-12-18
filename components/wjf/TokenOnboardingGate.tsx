@@ -52,10 +52,7 @@ export default function TokenOnboardingGate({
               /
             </span>
             <span className="text-xs font-mono text-slate-500">
-              Studio v{WJF_STUDIO_VERSION}
-            </span>
-            <span className="text-[10px] font-mono font-semibold tracking-wider uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-sm">
-              {WJF_RELEASE_STAGE}
+              v{WJF_STUDIO_VERSION} · Beta
             </span>
           </div>
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight text-balance">

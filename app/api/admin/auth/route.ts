@@ -5,6 +5,8 @@ import { hashPassword } from '@/lib/wjf/crypto';
 import { addNotification, getState, saveState } from '@/lib/wjf/store';
 import type { AppUser } from '@/lib/wjf/types';
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 export async function POST(req: NextRequest) {
   const admin = authenticateAdmin(req);
   if (!admin) {
@@ -24,12 +26,12 @@ export async function POST(req: NextRequest) {
     const role: AppUser['role'] =
       body.role === 'admin' || body.role === 'moderator' ? body.role : 'user';
 
-    if (!email || !email.includes('@')) {
+    if (!EMAIL_RE.test(email)) {
       return NextResponse.json({ error: 'Valid email is required' }, { status: 400 });
     }
-    if (password.length < state.authPolicy.minPasswordLength) {
+    if (password.length < state.authPolicy.minPasswordLength || password.trim().length === 0) {
       return NextResponse.json(
-        { error: `Password must be at least ${state.authPolicy.minPasswordLength} characters` },
+        { error: `Password must be at least ${state.authPolicy.minPasswordLength} non-empty characters` },
         { status: 400 }
       );
     }
@@ -37,12 +39,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'User with that email already exists' }, { status: 409 });
     }
 
-    const user = {
+    const user: AppUser = {
       id: `usr_${crypto.randomBytes(6).toString('hex')}`,
       email,
       name: name || email.split('@')[0],
       role,
-      status: 'active' as const,
+      status: 'active',
+      emailVerified: true,
+      verificationTokenHash: null,
       passwordHash: hashPassword(password),
       createdAt: new Date().toISOString(),
       lastSignInAt: null,
@@ -56,6 +60,15 @@ export async function POST(req: NextRequest) {
       message: `Created user ${email} with role ${role}.`,
     });
     return NextResponse.json({ ok: true, id: user.id });
+  }
+
+  if (body.action === 'verify_user') {
+    const user = state.appUsers.find((u) => u.id === body.userId);
+    if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
+    user.emailVerified = true;
+    user.verificationTokenHash = null;
+    saveState(state);
+    return NextResponse.json({ ok: true, emailVerified: true });
   }
 
   if (body.action === 'toggle_status') {

@@ -171,10 +171,18 @@ export default function HomePage() {
 
   const handleAuthenticated = useCallback(
     async (token: string, starterKey: string | null, deletionSeed: string | null) => {
+      if (!token || typeof token !== 'string') {
+        setAuthError('Server did not return a valid session token. Please try again.');
+        return;
+      }
       setAuthError(null);
       setLastServerBackupPath(null);
       writeStoredToken(token);
-      const ok = await loadOverview(token);
+      let ok = await loadOverview(token);
+      if (!ok && deletionSeed) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        ok = await loadOverview(token);
+      }
       if (!ok) {
         writeStoredToken(null);
         setConfigured(true);
@@ -265,6 +273,7 @@ export default function HomePage() {
   if (!authToken || !overview) {
     return (
       <AdminGate
+        key={configured ? 'signin' : 'setup'}
         configured={configured}
         envPasswordActive={envPasswordActive}
         hasDeletionSeedRecovery={hasDeletionSeedRecovery}

@@ -339,12 +339,11 @@ export default function SecuritySection({
               data.admin.mfaEnabled ? 'text-teal-800' : 'text-slate-500'
             }`}
           >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                data.admin.mfaEnabled ? 'bg-teal-600' : 'bg-slate-400'
-              }`}
-              aria-hidden="true"
-            />
+            {data.admin.mfaEnabled ? (
+              <ShieldCheck className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+            ) : (
+              <Lock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+            )}
             {data.admin.mfaEnabled ? 'MFA Active' : 'MFA Disabled'}
           </span>
         </div>
@@ -485,7 +484,7 @@ export default function SecuritySection({
           <h2 className="font-display text-base font-semibold text-slate-900">
             Active Security Hardening Policies
           </h2>
-          <span className="font-mono text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-sm">
+          <span className="font-mono text-xs font-medium text-amber-800">
             {WJF_VERSION_LABEL} · Unaudited
           </span>
         </div>

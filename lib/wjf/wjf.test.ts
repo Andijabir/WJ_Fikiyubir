@@ -18,11 +18,16 @@ import {
 import { GET as mcpGet, POST as mcpPost, OPTIONS as mcpOptions } from '../../app/api/v1/mcp/route';
 import { GET as mcpDocsGet } from '../../app/api/v1/mcp/docs/route';
 import { GET as healthGet } from '../../app/api/v1/health/route';
+import { POST as v1AuthRegisterPost } from '../../app/api/v1/auth/register/route';
+import { POST as v1AuthVerifyPost } from '../../app/api/v1/auth/verify/route';
+import { POST as v1AuthLoginPost } from '../../app/api/v1/auth/login/route';
 import { GET as installShGet } from '../../app/api/install.sh/route';
+import { POST as adminAuthPost } from '../../app/api/admin/auth/route';
 import { POST as adminMcpPost } from '../../app/api/admin/mcp/route';
 import { GET as adminSessionGet, POST as adminSessionPost } from '../../app/api/admin/session/route';
 import { POST as adminTokensPost } from '../../app/api/admin/tokens/route';
 import { GET as adminUpdatesGet, POST as adminUpdatesPost } from '../../app/api/admin/updates/route';
+import { buildWjfMcpClientPresets } from './mcp-clients';
 import { buildWjfMcpDocsMarkdown, WJF_MCP_INITIALIZE_INSTRUCTIONS } from './mcp-docs';
 import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME, WJF_LICENSE_TEXT } from './license';
 import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION, WJF_VERSION_LABEL } from './version';
@@ -31,6 +36,7 @@ import {
   applyWjfUpdate,
   captureDataIntegritySnapshot,
   compareSemver,
+  getShippedReleases,
   scanForUpdates,
   verifyDataPreservedAsIs,
 } from './updates';
@@ -85,6 +91,19 @@ import { generateTotpCode, generateTotpSecret, verifyTotpCode } from './totp';
 import { generateDeletionSeed, verifyDeletionSeed } from './uninstall';
 import { createZipArchive } from './zip';
 import type { DbTable, WjfState } from './types';
+
+function seedTestAdmin(email = 'admin@wjf.local'): void {
+  const state = getState();
+  const now = new Date().toISOString();
+  state.admin = {
+    email,
+    username: 'admin',
+    passwordHash: 'test-hash',
+    createdAt: now,
+    lastLoginAt: now,
+  };
+  saveState(state);
+}
 
 test('scrypt password hashing verifies matching password and rejects wrong password', () => {
   const hash = hashPassword('SuperSecretPass123!');
@@ -585,6 +604,7 @@ test('MCP endpoint handles Streamable HTTP initialize, notifications/initialized
   resetInMemoryState();
 
   try {
+    seedTestAdmin('admin@wjf.local');
     const adminToken = signToken(
       { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin' },
       3600
@@ -697,6 +717,7 @@ test('MCP docs, resources, prompts, batch JSON-RPC, storage_delete, and sandboxe
     assert.ok(docsJson.sections.storage.includes('delete_storage_object'));
     assert.ok(docsJson.sections.ui.includes('Refresh'));
 
+    seedTestAdmin('admin@wjf.local');
     const state = getState();
     state.mcp.mode = 'full_authority';
     saveState(state);
@@ -871,12 +892,12 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     };
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.status, 'healthy');
-    assert.equal(healthJson.version, '0.12.0');
+    assert.equal(healthJson.version, '0.14.0');
     assert.equal(healthJson.stage, 'BETA');
 
-    assert.equal(WJF_STUDIO_VERSION, '0.12.0');
+    assert.equal(WJF_STUDIO_VERSION, '0.14.0');
     assert.equal(WJF_RELEASE_STAGE, 'BETA');
-    assert.equal(WJF_VERSION_LABEL, 'v0.12.0 BETA');
+    assert.equal(WJF_VERSION_LABEL, 'v0.14.0 BETA');
     assert.equal(WJF_LICENSE_NAME, 'Contribute-Back License (CBL-1.0)');
     const normalizedLicense = WJF_LICENSE_TEXT.replace(/\s+/g, ' ');
     assert.ok(normalizedLicense.includes('Copyright (c) 2026 Andi Jabir (workandi000@gmail.com)'));
@@ -896,7 +917,8 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     assert.ok(securityDisk.includes(WJF_AUDIT_NOTICE));
     assert.ok(securityDisk.includes('workandi000@gmail.com'));
     assert.ok(securityDisk.includes('72 hours'));
-    assert.ok(readmeDisk.includes('v0.12.0 BETA'));
+    assert.ok(securityDisk.includes('v0.14.0 BETA'));
+    assert.ok(readmeDisk.includes('v0.14.0 BETA'));
     assert.ok(readmeDisk.includes('workandi000@gmail.com'));
     assert.ok(readmeDisk.includes('Why WJF vs. PocketBase / Supabase'));
     assert.ok(readmeDisk.toLowerCase().includes('indefinite beta'));
@@ -924,6 +946,7 @@ test('health probe, install.sh rendering, and malformed JSON admin guard behave 
     assert.ok(scriptText.includes('release'));
     assert.ok(scriptText.includes('ACTION="uninstall"'));
 
+    seedTestAdmin('admin@wjf.local');
     const adminToken = signToken(
       { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin' },
       3600
@@ -1038,6 +1061,7 @@ test('quote-aware SQL lexer, subprocess --permission edge isolation, gitignore h
     assert.ok(loopRes.error?.includes('timed out'));
 
     // 4. MCP full_authority requires explicit confirmation phrase and locks requireToken ON
+    seedTestAdmin('admin@wjf.local');
     const adminToken = signToken(
       { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin' },
       3600
@@ -1220,6 +1244,7 @@ test('edge egress blocking, install.sh validation, MCP-only tunnel proxy, and HM
     assert.equal(allowedHealth.status, 200);
 
     // 4. Server-side HMAC session revocation (logout jti + revoke_all sessionVersion)
+    seedTestAdmin('admin@wjf.local');
     const tokenA = signToken(
       { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin', sv: state.sessionVersion ?? 1 },
       3600
@@ -1353,6 +1378,7 @@ test('API tokens support expiration enforcement, usage tracking, and rotation', 
   resetInMemoryState();
 
   try {
+    seedTestAdmin('admin@wjf.local');
     const adminToken = signToken(
       { sub: 'wjf_admin', email: 'admin@wjf.local', role: 'wjf_admin' },
       3600
@@ -1941,8 +1967,10 @@ test('updates system scans v9->v11, supports manual/auto modes, preserves all da
       releases: Array<{ version: string; summary: string }>;
       integrity: { dataDigestSha256: string };
     };
+    assert.equal(getShippedReleases()[0]?.version, WJF_STUDIO_VERSION);
     assert.equal(getBody.currentVersion, WJF_STUDIO_VERSION);
     assert.ok(getBody.releases.length >= 1);
+    assert.ok(getBody.releases.some((r) => r.version === WJF_STUDIO_VERSION));
     assert.equal(getBody.integrity.dataDigestSha256, beforeIntegrity.dataDigestSha256);
 
     const badRepo = await adminUpdatesPost(
@@ -2013,3 +2041,255 @@ test('updates system scans v9->v11, supports manual/auto modes, preserves all da
     else delete process.env.WJF_BACKUP_DIR;
   }
 });
+
+test('Multi-agent MCP client presets, docs, and README cover Codex, Claude Code, Antigravity, Grok Build, OpenCode, Pi, OpenBot', () => {
+  const presets = buildWjfMcpClientPresets('https://wjf.example.com/api/v1/mcp');
+  const ids = presets.map((p) => p.id);
+  assert.deepEqual(ids, [
+    'generic',
+    'codex',
+    'claude-code',
+    'antigravity',
+    'grok-build',
+    'opencode',
+    'pi',
+    'cursor-windsurf',
+    'openbot',
+  ]);
+
+  const codex = presets.find((p) => p.id === 'codex')!;
+  assert.ok(codex.code.includes('codex mcp add wj-fikiyubir'));
+  assert.ok(codex.code.includes('https://wjf.example.com/api/v1/mcp'));
+
+  const claude = presets.find((p) => p.id === 'claude-code')!;
+  assert.ok(claude.code.includes('claude mcp add --transport http wj-fikiyubir'));
+
+  const opencode = presets.find((p) => p.id === 'opencode')!;
+  const parsedOpenCode = JSON.parse(opencode.code) as {
+    mcp: { 'wj-fikiyubir': { type: string; url: string } };
+  };
+  assert.equal(parsedOpenCode.mcp['wj-fikiyubir'].type, 'remote');
+  assert.equal(parsedOpenCode.mcp['wj-fikiyubir'].url, 'https://wjf.example.com/api/v1/mcp');
+
+  const antigravity = presets.find((p) => p.id === 'antigravity')!;
+  const parsedAg = JSON.parse(antigravity.code) as {
+    mcpServers: { 'wj-fikiyubir': { serverUrl: string } };
+  };
+  assert.equal(parsedAg.mcpServers['wj-fikiyubir'].serverUrl, 'https://wjf.example.com/api/v1/mcp');
+
+  const docsMd = buildWjfMcpDocsMarkdown('https://wjf.example.com');
+  const readmeDisk = fs.readFileSync(path.join(process.cwd(), 'README.md'), 'utf8');
+  for (const agent of ['Codex CLI', 'Claude Code', 'Antigravity', 'Grok Build', 'OpenCode', 'Pi', 'OpenBot']) {
+    assert.ok(docsMd.includes(agent), `Expected ${agent} in mcp-docs.ts`);
+    assert.ok(readmeDisk.includes(agent), `Expected ${agent} in README.md`);
+  }
+});
+
+test('Sign-up & login fixes: ghost token rejection, required email on login, post-reset unlock, and email verification flow', async () => {
+  const prevDir = process.env.WJF_DATA_DIR;
+  const prevEnvPass = process.env.WJF_ADMIN_PASSWORD;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wjf-auth-fixes-'));
+  process.env.WJF_DATA_DIR = tmpDir;
+  delete process.env.WJF_ADMIN_PASSWORD;
+  resetInMemoryState();
+
+  try {
+    // 1. Stale admin JWT must be rejected when no admin is configured
+    const ghostToken = signToken({ sub: 'wjf_admin', email: 'ghost@wjf.dev', role: 'wjf_admin', sv: 1 }, 3600);
+    const ghostSessionRes = await adminSessionGet(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        headers: { authorization: `Bearer ${ghostToken}` },
+      })
+    );
+    const ghostSessionJson = (await ghostSessionRes.json()) as {
+      configured: boolean;
+      authenticated: boolean;
+    };
+    assert.equal(ghostSessionJson.configured, false);
+    assert.equal(ghostSessionJson.authenticated, false);
+
+    // 2. Setup rejects malformed email, accepts valid email, and rejects empty-email login
+    const badSetup = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.50' },
+        body: JSON.stringify({ action: 'setup', email: 'invalid@domain', password: 'Password123!' }),
+      })
+    );
+    assert.equal(badSetup.status, 400);
+
+    const goodSetup = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.50' },
+        body: JSON.stringify({
+          action: 'setup',
+          email: 'founder@wjf.dev',
+          username: 'Founder Admin',
+          password: 'Password123!',
+        }),
+      })
+    );
+    assert.equal(goodSetup.status, 200);
+    const setupJson = (await goodSetup.json()) as {
+      token: string;
+      starterApiKey: string;
+      deletionSeed: string;
+      admin: { email: string; username: string };
+    };
+    assert.equal(setupJson.admin.username, 'Founder_Admin');
+    assert.ok(setupJson.starterApiKey.startsWith('wjf_pub_'));
+
+    // Empty email on login is rejected (no bypass)
+    const emptyEmailLogin = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.51' },
+        body: JSON.stringify({ action: 'login', email: '', password: 'Password123!' }),
+      })
+    );
+    assert.equal(emptyEmailLogin.status, 400);
+
+    // 3. Failing 10 logins locks out IP+email, but resetting password with Deletion Seed unlocks it immediately
+    for (let i = 0; i < 10; i += 1) {
+      await adminSessionPost(
+        new NextRequest('http://localhost:3000/api/admin/session', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.52' },
+          body: JSON.stringify({ action: 'login', email: 'founder@wjf.dev', password: 'wrong' }),
+        })
+      );
+    }
+    const resetRes = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.52' },
+        body: JSON.stringify({
+          action: 'reset_password',
+          deletionSeed: setupJson.deletionSeed,
+          newPassword: 'RecoveredPass123!',
+        }),
+      })
+    );
+    assert.equal(resetRes.status, 200);
+    const loginAfterReset = await adminSessionPost(
+      new NextRequest('http://localhost:3000/api/admin/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.52' },
+        body: JSON.stringify({
+          action: 'login',
+          email: 'founder@wjf.dev',
+          password: 'RecoveredPass123!',
+        }),
+      })
+    );
+    assert.equal(loginAfterReset.status, 200);
+    const adminLoginJson = (await loginAfterReset.json()) as { token: string };
+
+    // 4. End-user Auth Policy requireEmailVerification flow: register -> login blocked (403) -> verify -> login succeeds
+    const policyRes = await adminAuthPost(
+      new NextRequest('http://localhost:3000/api/admin/auth', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminLoginJson.token}`,
+        },
+        body: JSON.stringify({
+          action: 'update_policy',
+          allowPublicSignup: true,
+          requireEmailVerification: true,
+          jwtExpiryHours: 24,
+          minPasswordLength: 8,
+        }),
+      })
+    );
+    assert.equal(policyRes.status, 200);
+
+    const regRes = await v1AuthRegisterPost(
+      new NextRequest('http://localhost:3000/api/v1/auth/register', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${setupJson.starterApiKey}`,
+          'x-forwarded-for': '203.0.113.60',
+        },
+        body: JSON.stringify({
+          email: 'alice@example.com',
+          name: 'Alice',
+          password: 'AlicePassword123',
+        }),
+      })
+    );
+    assert.equal(regRes.status, 201);
+    const regJson = (await regRes.json()) as {
+      ok: boolean;
+      requiresVerification?: boolean;
+      verificationToken?: string;
+      token?: string;
+      user: { emailVerified?: boolean };
+    };
+    assert.equal(regJson.requiresVerification, true);
+    assert.equal(regJson.token, undefined);
+    assert.equal(regJson.user.emailVerified, false);
+    assert.ok(regJson.verificationToken);
+
+    const blockedLogin = await v1AuthLoginPost(
+      new NextRequest('http://localhost:3000/api/v1/auth/login', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${setupJson.starterApiKey}`,
+          'x-forwarded-for': '203.0.113.60',
+        },
+        body: JSON.stringify({
+          email: 'alice@example.com',
+          password: 'AlicePassword123',
+        }),
+      })
+    );
+    assert.equal(blockedLogin.status, 403);
+
+    const verifyRes = await v1AuthVerifyPost(
+      new NextRequest('http://localhost:3000/api/v1/auth/verify', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${setupJson.starterApiKey}`,
+          'x-forwarded-for': '203.0.113.60',
+        },
+        body: JSON.stringify({
+          email: 'alice@example.com',
+          token: regJson.verificationToken,
+        }),
+      })
+    );
+    assert.equal(verifyRes.status, 200);
+    const verifyJson = (await verifyRes.json()) as { ok: boolean; token: string; user: { emailVerified: boolean } };
+    assert.equal(verifyJson.ok, true);
+    assert.ok(verifyJson.token);
+    assert.equal(verifyJson.user.emailVerified, true);
+
+    const verifiedLogin = await v1AuthLoginPost(
+      new NextRequest('http://localhost:3000/api/v1/auth/login', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${setupJson.starterApiKey}`,
+          'x-forwarded-for': '203.0.113.60',
+        },
+        body: JSON.stringify({
+          email: 'alice@example.com',
+          password: 'AlicePassword123',
+        }),
+      })
+    );
+    assert.equal(verifiedLogin.status, 200);
+  } finally {
+    resetInMemoryState();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    if (prevDir !== undefined) process.env.WJF_DATA_DIR = prevDir;
+    else delete process.env.WJF_DATA_DIR;
+    if (prevEnvPass !== undefined) process.env.WJF_ADMIN_PASSWORD = prevEnvPass;
+  }
+});
+

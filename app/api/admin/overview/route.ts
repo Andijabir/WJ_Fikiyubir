@@ -48,6 +48,7 @@ export async function GET(req: NextRequest) {
       name: u.name,
       role: u.role,
       status: u.status,
+      emailVerified: u.emailVerified !== false,
       createdAt: u.createdAt,
       lastSignInAt: u.lastSignInAt,
     })),

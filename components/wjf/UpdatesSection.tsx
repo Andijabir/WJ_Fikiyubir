@@ -623,25 +623,25 @@ export default function UpdatesSection({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="border border-slate-200 rounded-md px-3 py-2">
                 <div className="text-slate-500">Tables / Rows</div>
-                <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                   {integrity.tableCount} / {integrity.totalRowCount}
                 </div>
               </div>
               <div className="border border-slate-200 rounded-md px-3 py-2">
                 <div className="text-slate-500">Storage Objects</div>
-                <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                   {integrity.objectCount} ({integrity.missingStorageFiles} missing)
                 </div>
               </div>
               <div className="border border-slate-200 rounded-md px-3 py-2">
                 <div className="text-slate-500">Functions / Routes</div>
-                <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                   {integrity.functionCount} / {integrity.gatewayRouteCount}
                 </div>
               </div>
               <div className="border border-slate-200 rounded-md px-3 py-2">
                 <div className="text-slate-500">Users / Tokens</div>
-                <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                   {integrity.appUserCount} / {integrity.apiTokenCount}
                 </div>
               </div>
@@ -713,15 +713,20 @@ export default function UpdatesSection({
                       {rel.title}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 text-xs font-mono">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
                     {rel.releasedAt && <span className="text-slate-500">{rel.releasedAt}</span>}
+                    {rel.releasedAt && (isNewer || isCurrent) && (
+                      <span className="text-slate-300" aria-hidden="true">
+                        ·
+                      </span>
+                    )}
                     {isNewer && (
-                      <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                      <span className="text-amber-800 font-semibold">
                         Update Available
                       </span>
                     )}
                     {isCurrent && (
-                      <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-900 font-semibold">
+                      <span className="text-teal-800 font-semibold">
                         Installed
                       </span>
                     )}

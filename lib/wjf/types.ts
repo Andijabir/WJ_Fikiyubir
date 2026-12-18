@@ -22,6 +22,8 @@ export interface AppUser {
   name: string;
   role: 'user' | 'moderator' | 'admin';
   status: 'active' | 'disabled';
+  emailVerified?: boolean;
+  verificationTokenHash?: string | null;
   passwordHash: string;
   createdAt: string;
   lastSignInAt: string | null;

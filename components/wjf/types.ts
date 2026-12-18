@@ -48,6 +48,7 @@ export interface SafeAppUser {
   name: string;
   role: 'user' | 'moderator' | 'admin';
   status: 'active' | 'disabled';
+  emailVerified?: boolean;
   createdAt: string;
   lastSignInAt: string | null;
 }

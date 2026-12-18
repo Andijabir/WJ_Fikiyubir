@@ -2,7 +2,7 @@
   <img src="./public/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg" alt="WJ_Fikiyubir (WJF) Logo" width="160" />
 </p>
 
-# WJ_Fikiyubir (WJF) — `v0.12.0 BETA`
+# WJ_Fikiyubir (WJF) — `v0.14.0 BETA`
 
 Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Context Protocol (MCP) bridge, relational database + RLS + anti-injection engine, local object storage, subprocess-isolated edge functions, API gateway, TOTP MFA, and verified backup/uninstall tooling.
 
@@ -10,7 +10,7 @@ Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Con
 
 ## Status Notice
 
-> **Indefinite Beta (`v0.12.0 BETA`)**: WJ_Fikiyubir is provided in **indefinite beta**. Code is untested in places, features may be incomplete or change without notice, and **security measures are implemented but have not been independently audited**. **Do not use this software for production workloads or real user data.**
+> **Indefinite Beta (`v0.14.0 BETA`)**: WJ_Fikiyubir is provided in **indefinite beta**. Code is untested in places, features may be incomplete or change without notice, and **security measures are implemented but have not been independently audited**. **Do not use this software for production workloads or real user data.**
 
 ---
 
@@ -27,7 +27,7 @@ Self-hosted, single-node Backend-as-a-Service (BaaS) with an AI-native Model Con
 - **Auth, Tokens & MFA**: Scrypt password hashing, HMAC-SHA256 session cookies (`HttpOnly; Secure; SameSite=None; Partitioned` on HTTPS, `HttpOnly; SameSite=Lax` on local HTTP) with server-side `jti` / `sessionVersion` revocation, scoped API keys (`public_anon`, `service_role`, `mcp_agent`, `storage_rw`) with optional expiration, usage counters, notes, and secret rotation, one-time onboarding key & deletion-seed confirmation gate, and RFC 6238 TOTP Multi-Factor Authentication.
 - **Object Storage**: Bucket isolation with public/private read controls, multipart upload & static serving (`/api/v1/storage/files/[bucket]/[...key]`), path-traversal confinement, SVG script sanitization, and sandboxed MCP deletion.
 - **Edge Functions & API Gateway**: Process-isolated async `(input, context)` JavaScript handlers executed in a fresh Node.js child process (`--permission` on Node 22+, empty `env`, 64 MB V8 heap limit, outbound TCP/UDP/DNS/HTTP/WebSocket/`fetch` egress blocked, `SIGKILL` timeout) at `/api/v1/fn/[slug]`, plus configurable gateway routes (`/api/v1/gateway/[...path]`) and execution logs.
-- **MCP Bridge & OpenBot Compatibility**: Streamable HTTP (`2025-03-26` & `2024-11-05`), SSE streaming (`Accept: text/event-stream`), JSON-RPC batching, `resources/list` + `resources/read` (`wjf://docs/*`), `prompts/list` + `prompts/get` (`wjf_quickstart`), built-in `get_mcp_docs` & `/api/v1/mcp/docs`, Censored Mode redaction, review-first `read_propose` challenge-response handshake (default, with 15-minute TTL and 5-attempt lockout), phrase-gated `full_authority` mode (with mandatory token auth lock), and one-click Cloudflared quick tunnels (`trycloudflare.com`) routed through an MCP-only local reverse proxy.
+- **MCP Bridge & Universal Agent Compatibility**: Streamable HTTP (`2025-03-26` & `2024-11-05`), SSE streaming (`Accept: text/event-stream`), JSON-RPC batching, `resources/list` + `resources/read` (`wjf://docs/*`), `prompts/list` + `prompts/get` (`wjf_quickstart`), built-in `get_mcp_docs` & `/api/v1/mcp/docs`, Censored Mode redaction, review-first `read_propose` challenge-response handshake (default, with 15-minute TTL and 5-attempt lockout), phrase-gated `full_authority` mode (with mandatory token auth lock), and one-click Cloudflared quick tunnels (`trycloudflare.com`) routed through an MCP-only local reverse proxy. Works out of the box with **OpenAI Codex CLI**, **Claude Code**, **Antigravity**, **Grok Build**, **OpenCode**, **Pi**, **OpenBot**, **Cursor**, **Windsurf**, and any standard MCP agent.
 - **Lifecycle, Retention & Uninstall**: Scheduled/manual retention cleanup policies, atomic `fsync` state snapshots (`wjf-state.bak.json`), `/api/v1/health` probe, browser + persistent server ZIP export (`WJF_BACKUP_DIR`), and seed-verified full instance wipe.
 
 ---
@@ -138,9 +138,9 @@ A running WJF instance also serves `GET /api/install.sh` (validates `repo`, `bra
 
 ---
 
-## MCP Bridge & OpenBot Guide
+## MCP Bridge & AI Agent Guide (Codex, Claude Code, Antigravity, Grok Build, OpenCode, Pi & More)
 
-WJF exposes an MCP-compliant endpoint at **`/api/v1/mcp`** and full live documentation at **`/api/v1/mcp/docs`**.
+WJF exposes a standard MCP endpoint at **`/api/v1/mcp`** and live documentation at **`/api/v1/mcp/docs`**, allowing it to connect to **any** Model Context Protocol agent — including **OpenAI Codex CLI**, **Claude Code**, **Antigravity**, **Grok Build**, **OpenCode**, **Pi**, **OpenBot**, **Cursor**, and **Windsurf**.
 
 ### Authentication Headers
 Create a token with **`mcp_agent`** or **`service_role`** scope in **API Tokens** (note: `public_anon` tokens cannot access MCP). Agents may authenticate using any of:
@@ -159,10 +159,54 @@ External agents can inspect the contract programmatically at any time:
 - Read MCP resources `wjf://docs` or `wjf://docs/modes`, `/payloads`, `/handler`, `/storage`, `/ui`.
 - Fetch `GET /api/v1/mcp/docs` (append `?format=json` for structured JSON sections).
 
-### Connecting OpenBot via Public URL or Tunnel
-AI Studio preview URLs (`*.run.app` on `ais-dev-*`) sit behind a browser cookie wall that blocks headless agents before requests reach WJF. To connect OpenBot:
+### Connecting Codex, Claude Code, Antigravity, Grok Build, OpenCode, Pi & Any MCP Agent
+AI Studio preview URLs (`*.run.app` on `ais-dev-*`) sit behind a browser cookie wall that blocks headless agents before requests reach WJF. To connect external agents:
 - **Public deployment**: Host WJF on Cloud Run, Docker, or a VPS and set **Public Base URL** in **MCP Bridge**, OR
 - **Quick Tunnel**: Click **Start Cloudflared Tunnel** in **MCP Bridge** to open a `trycloudflare.com` endpoint routed through a local MCP-only proxy (only `/api/v1/mcp`, `/api/v1/mcp/docs`, and `/api/v1/health` are reachable; `/` and `/api/admin/*` return `403`).
+
+Use the **MCP Bridge -> Agent Client Configuration** selector in the console to copy native presets, or configure directly:
+
+```bash
+# OpenAI Codex CLI
+export WJF_MCP_TOKEN="YOUR_WJF_MCP_TOKEN"
+codex mcp add wj-fikiyubir --url "https://YOUR_WJF_URL/api/v1/mcp" --bearer-token-env-var WJF_MCP_TOKEN
+
+# Claude Code
+claude mcp add --transport http wj-fikiyubir "https://YOUR_WJF_URL/api/v1/mcp" \
+  --header "Authorization: Bearer YOUR_WJF_MCP_TOKEN"
+```
+
+```json
+// OpenCode (opencode.json)
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "wj-fikiyubir": {
+      "type": "remote",
+      "url": "https://YOUR_WJF_URL/api/v1/mcp",
+      "enabled": true,
+      "oauth": false,
+      "headers": {
+        "Authorization": "Bearer {env:WJF_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+```json
+// Antigravity (mcp_config.json uses "serverUrl"), Grok Build, Pi, OpenBot, Cursor, Windsurf & Generic MCP
+{
+  "mcpServers": {
+    "wj-fikiyubir": {
+      "url": "https://YOUR_WJF_URL/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_WJF_MCP_TOKEN"
+      }
+    }
+  }
+}
+```
 
 ---
 
@@ -171,7 +215,7 @@ AI Studio preview URLs (`*.run.app` on `ais-dev-*`) sit behind a browser cookie 
 | Endpoint | Method(s) | Purpose |
 | --- | --- | --- |
 | `/api/v1/health` | `GET` | Health, configuration, database mode, and MCP status probe (`200`). |
-| `/api/v1/auth/register`, `/login` | `POST` | App-user signup and sign-in. |
+| `/api/v1/auth/register`, `/verify`, `/login` | `POST` | App-user signup, email verification, and sign-in. |
 | `/api/v1/db/[table]` | `GET`, `POST`, `PATCH`, `DELETE` | RLS-enforced structured JSON CRUD. |
 | `/api/v1/storage/upload`, `/files/[bucket]/[...key]` | `GET`, `POST`, `PUT`, `DELETE` | Bucket-scoped file upload, download, and delete. |
 | `/api/v1/fn/[slug]` | `POST` | Execute deployed edge function `(input, context)`. |
@@ -213,7 +257,7 @@ Security measures are implemented but have not been independently audited. If yo
 
 ## License
 
-WJ_Fikiyubir (`v0.12.0 BETA`) is licensed under the **Contribute-Back License (CBL-1.0)** — Copyright (c) 2026 Andi Jabir (`workandi000@gmail.com`). See [LICENSE](./LICENSE) for the complete terms.
+WJ_Fikiyubir (`v0.14.0 BETA`) is licensed under the **Contribute-Back License (CBL-1.0)** — Copyright (c) 2026 Andi Jabir (`workandi000@gmail.com`). See [LICENSE](./LICENSE) for the complete terms.
 
 - **Definitions & API-Client Carve-Out**: Applies to modified versions and works embedding or linking WJF server source code; standalone frontends, scripts, or AI agents talking over WJF's HTTP REST or MCP interfaces are excluded from Section 3 obligations.
 - **Contribute Back**: If you modify or build upon this Software and distribute it or make it available over a network, you must make the complete corresponding source code of your modified Software available under the same license.

@@ -1,5 +1,31 @@
 [
   {
+    "version": "0.14.0",
+    "stage": "BETA",
+    "releasedAt": "2026-12-17",
+    "title": "Admin & End-User Sign-Up/Login Reliability & Email Verification",
+    "summary": "Fixes stale session secret caching and unconfigured-admin ghost tokens, enforces strict email verification & failure-scoped throttling on /api/v1/auth, and improves the Sign Up / Sign In UX.",
+    "changes": [
+      "Synced signing secret cache with .wjf-session.secret disk state, rejected ghost admin tokens when no admin exists, and cleared pre-reset rate-limit buckets after Deletion Seed recovery.",
+      "Implemented /api/v1/auth/verify and wired requireEmailVerification across /api/v1/auth/register, /api/v1/auth/login, and Auth User Directory controls.",
+      "Improved AdminGate with Sign In / Reset Password tabs, Caps Lock indicator, strict email validation, and automatic state cleanup on mode transitions."
+    ],
+    "dataPreservation": "Preserves all .wjf-data tables, rows, storage files, edge functions, gateway routes, users, tokens, and secrets AS IS."
+  },
+  {
+    "version": "0.13.0",
+    "stage": "BETA",
+    "releasedAt": "2026-12-17",
+    "title": "Universal Multi-Agent MCP Presets & Console UI/UX Refinement",
+    "summary": "Adds native MCP configuration presets and official agent badges for Codex CLI, Claude Code, Antigravity, Grok Build, OpenCode, Pi, OpenBot, Cursor, and Windsurf alongside a refined, responsive console layout.",
+    "changes": [
+      "Added Agent Client Configuration selector in MCP Bridge & API Tokens with native CLI/JSON presets for Codex CLI, Claude Code, Antigravity, Grok Build, OpenCode, Pi, OpenBot, Cursor/Windsurf, and standard MCP JSON.",
+      "Updated /api/v1/mcp/docs, wjf://docs resources, and README.md with multi-agent MCP connection recipes and official agent icons.",
+      "Refined Admin Console, onboarding gates, Read & Propose 3-step review cards, and Updates release notes typography, spacing, and mobile responsiveness."
+    ],
+    "dataPreservation": "Preserves all .wjf-data tables, rows, storage files, edge functions, gateway routes, users, tokens, and secrets AS IS."
+  },
+  {
     "version": "0.12.0",
     "stage": "BETA",
     "releasedAt": "2026-12-16",

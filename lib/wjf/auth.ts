@@ -33,7 +33,16 @@ function isAdminSessionActive(payload: SessionPayload | null): payload is Sessio
   if (!payload || payload.role !== 'wjf_admin') {
     return false;
   }
+  if (!hasAdminConfigured()) {
+    return false;
+  }
   const state = getState();
+  const envPass = process.env.WJF_ADMIN_PASSWORD?.trim();
+  if (!envPass && state.admin) {
+    if (String(payload.email ?? '').trim().toLowerCase() !== state.admin.email.toLowerCase()) {
+      return false;
+    }
+  }
   const activeVersion = state.sessionVersion ?? 1;
   if (typeof payload.sv === 'number' && payload.sv !== activeVersion) {
     return false;

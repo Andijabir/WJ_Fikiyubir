@@ -214,25 +214,24 @@ export default function WjfConsole({
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200 w-64">
-      <div className="px-4 py-4 border-b border-slate-200 flex items-center justify-between">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Image
             src="/assets/aistudio/Gemini_Generated_Image_98yyw198yyw198yy_3b83aad3.jpeg"
             alt="WJ_Fikiyubir logo"
-            width={24}
-            height={24}
+            width={28}
+            height={28}
             referrerPolicy="no-referrer"
-            className="w-6 h-6 rounded border border-slate-200 object-cover shrink-0"
+            className="w-7 h-7 rounded border border-slate-200 object-cover shrink-0"
           />
-          <span className="font-display text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            WJ_Fikiyubir
-          </span>
-          <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap">
-            v{WJF_STUDIO_VERSION}
-          </span>
-          <span className="text-[10px] font-mono font-semibold tracking-wider uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-sm shrink-0">
-            {WJF_RELEASE_STAGE}
-          </span>
+          <div className="min-w-0">
+            <div className="font-display text-sm font-bold tracking-tight text-slate-900 truncate">
+              WJ_Fikiyubir
+            </div>
+            <div className="font-mono text-[11px] text-slate-500 leading-tight">
+              v{WJF_STUDIO_VERSION} · Beta
+            </div>
+          </div>
         </div>
         <button
           type="button"
@@ -244,10 +243,10 @@ export default function WjfConsole({
         </button>
       </div>
 
-      <nav aria-label="WJF Admin Navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+      <nav aria-label="WJF Admin Navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-4">
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
-            <div className="px-3 mb-1.5 text-[11px] font-medium text-slate-400">
+            <div className="px-3 mb-1.5 text-[11px] font-medium text-slate-500">
               {group.label}
             </div>
             <div className="space-y-0.5">
@@ -260,10 +259,10 @@ export default function WjfConsole({
                     type="button"
                     onClick={() => selectSection(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    className={`w-full flex items-center justify-between px-3 py-2 text-xs rounded-md border transition-colors whitespace-nowrap ${
                       isActive
-                        ? 'bg-teal-50 text-teal-900'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        ? 'bg-teal-50 border-teal-200/80 text-teal-900 font-semibold'
+                        : 'border-transparent text-slate-600 font-medium hover:text-slate-900 hover:bg-slate-50'
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
@@ -321,7 +320,7 @@ export default function WjfConsole({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 sm:px-8 py-3 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -332,17 +331,17 @@ export default function WjfConsole({
               <Menu className="w-4 h-4" aria-hidden="true" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="font-display font-semibold text-slate-500 whitespace-nowrap">
+              <span className="hidden sm:inline font-display font-semibold text-slate-500 whitespace-nowrap">
                 WJF
               </span>
-              <span className="text-slate-300" aria-hidden="true">
+              <span className="hidden sm:inline text-slate-300" aria-hidden="true">
                 /
               </span>
               <h1 className="font-display font-bold text-slate-900 truncate">
                 {activeTitle}
               </h1>
               <span className="hidden sm:inline font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                v{WJF_STUDIO_VERSION} {WJF_RELEASE_STAGE}
+                v{WJF_STUDIO_VERSION} · Beta
               </span>
             </div>
           </div>

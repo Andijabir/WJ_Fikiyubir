@@ -1,10 +1,12 @@
 'use client';
 
 import Image from 'next/image';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Check, Copy, Eye, EyeOff, Lock, ShieldCheck, Terminal } from 'lucide-react';
 import { WJF_AUDIT_NOTICE, WJF_LICENSE_NAME, WJF_LICENSE_TEXT } from '@/lib/wjf/license';
 import { WJF_RELEASE_STAGE, WJF_STUDIO_VERSION } from '@/lib/wjf/version';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 interface AdminGateProps {
   configured: boolean;
@@ -39,6 +41,7 @@ export default function AdminGate({
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [deletionSeedInput, setDeletionSeedInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [showLicense, setShowLicense] = useState(false);
   const [mfaStep, setMfaStep] = useState(false);
   const [totpCode, setTotpCode] = useState('');
@@ -54,21 +57,37 @@ export default function AdminGate({
     onClearError?.();
   }
 
+  function handlePasswordKeyCheck(e: KeyboardEvent<HTMLInputElement>) {
+    if (typeof e.getModifierState === 'function') {
+      setCapsLockOn(e.getModifierState('CapsLock'));
+    }
+  }
+
+  function switchAuthMode(nextRecovery: boolean) {
+    setRecoveryMode(nextRecovery);
+    setMfaStep(false);
+    setPassword('');
+    setConfirmPassword('');
+    setDeletionSeedInput('');
+    setTotpCode('');
+    clearFormError();
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     onClearError?.();
 
     const trimmedEmail = email.trim();
-    const trimmedUsername = username.trim() || 'admin';
+    const trimmedUsername = (username.trim() || 'admin').replace(/\s+/g, '_').slice(0, 48);
 
     if (recoveryMode && configured) {
-      if (deletionSeedInput.trim().split(/\s+/).filter(Boolean).length < 8) {
-        setError('Enter your full 8-word Deletion Seed.');
+      if (deletionSeedInput.trim().split(/\s+/).filter(Boolean).length !== 8) {
+        setError('Enter your complete 8-word Deletion Seed.');
         return;
       }
-      if (password.length < 8) {
-        setError('New password must be at least 8 characters.');
+      if (password.length < 8 || password.trim().length === 0) {
+        setError('New password must be at least 8 non-empty characters.');
         return;
       }
       if (password !== confirmPassword) {
@@ -76,12 +95,12 @@ export default function AdminGate({
         return;
       }
     } else if (!configured) {
-      if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      if (!EMAIL_RE.test(trimmedEmail)) {
         setError('Enter a valid admin email address (for example, you@domain.com).');
         return;
       }
-      if (password.length < 8) {
-        setError('Admin password must be at least 8 characters.');
+      if (password.length < 8 || password.trim().length === 0) {
+        setError('Admin password must be at least 8 non-empty characters.');
         return;
       }
       if (password !== confirmPassword) {
@@ -97,7 +116,7 @@ export default function AdminGate({
         setError('Enter your admin password.');
         return;
       }
-    } else if (totpCode.trim().length < 6) {
+    } else if (totpCode.trim().length !== 6) {
       setError('Enter the 6-digit authenticator code.');
       return;
     }
@@ -150,6 +169,10 @@ export default function AdminGate({
         setError(data.error || `Authentication failed (${res.status})`);
         return;
       }
+      if (typeof data.token !== 'string' || !data.token) {
+        setError('Server response missing session token. Please try again.');
+        return;
+      }
       await onAuthenticated(
         data.token,
         data.starterApiKey ?? null,
@@ -168,6 +191,7 @@ export default function AdminGate({
     setTimeout(() => setCopiedCmd(false), 1800);
   }
 
+  const passwordReady = password.length >= 8 && password.trim().length > 0;
   const passwordsMatch = password.length > 0 && password === confirmPassword;
 
   return (
@@ -190,10 +214,7 @@ export default function AdminGate({
               /
             </span>
             <span className="text-xs font-mono text-slate-500">
-              Studio v{WJF_STUDIO_VERSION}
-            </span>
-            <span className="text-[10px] font-mono font-semibold tracking-wider uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-sm">
-              {WJF_RELEASE_STAGE}
+              v{WJF_STUDIO_VERSION} · Beta
             </span>
           </div>
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight text-balance">
@@ -211,7 +232,7 @@ export default function AdminGate({
                 ? 'Verify your 8-word Deletion Seed to set a new administrator password and rotate active sessions.'
                 : mfaStep
                 ? 'Enter the 6-digit TOTP code from your authenticator app to unlock the WJF Console.'
-                : 'Enter your administrator credentials to manage databases, storage buckets, API tokens, functions, and server telemetry.'
+                : 'Enter your administrator email or username and password to open the WJF Console.'
               : 'Create the root administrator account to claim this WJF instance, unlock your Public API credentials, and generate your 8-word Deletion Seed.'}
           </p>
         </div>
@@ -234,6 +255,41 @@ export default function AdminGate({
           onSubmit={handleSubmit}
           className="bg-white border border-slate-200 rounded-lg p-6 space-y-4"
         >
+          {configured && !mfaStep && (hasDeletionSeedRecovery || recoveryMode) && (
+            <div
+              role="tablist"
+              aria-label="Admin authentication mode"
+              className="grid grid-cols-2 border border-slate-200 rounded-md p-0.5 bg-slate-50"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!recoveryMode}
+                onClick={() => switchAuthMode(false)}
+                className={`py-1.5 px-3 text-xs font-medium rounded transition-colors ${
+                  !recoveryMode
+                    ? 'bg-white text-slate-900 border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={recoveryMode}
+                onClick={() => switchAuthMode(true)}
+                className={`py-1.5 px-3 text-xs font-medium rounded transition-colors ${
+                  recoveryMode
+                    ? 'bg-white text-slate-900 border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Reset Password
+              </button>
+            </div>
+          )}
+
           {configured && envPasswordActive && !mfaStep && !recoveryMode && (
             <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
               Server environment override <span className="font-mono font-semibold">WJF_ADMIN_PASSWORD</span> is active.
@@ -252,6 +308,7 @@ export default function AdminGate({
                 <input
                   id="wjf-recovery-seed"
                   type="text"
+                  autoFocus
                   autoComplete="off"
                   value={deletionSeedInput}
                   onChange={(e) => {
@@ -280,6 +337,8 @@ export default function AdminGate({
                       setPassword(e.target.value);
                       clearFormError();
                     }}
+                    onKeyUp={handlePasswordKeyCheck}
+                    onKeyDown={handlePasswordKeyCheck}
                     placeholder="Minimum 8 characters"
                     className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                   />
@@ -305,18 +364,46 @@ export default function AdminGate({
                 >
                   Confirm New Password
                 </label>
-                <input
-                  id="wjf-admin-confirm"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => {
-                    setConfirmPassword(e.target.value);
-                    clearFormError();
-                  }}
-                  placeholder="Re-enter new password"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
-                />
+                <div className="relative">
+                  <input
+                    id="wjf-admin-confirm"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      clearFormError();
+                    }}
+                    onKeyUp={handlePasswordKeyCheck}
+                    onKeyDown={handlePasswordKeyCheck}
+                    placeholder="Re-enter new password"
+                    className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                {(password.length > 0 || confirmPassword.length > 0) && (
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                    <span className={passwordReady ? 'text-teal-700 font-medium' : ''}>
+                      {passwordReady ? '8+ chars ready' : `${password.length}/8 chars minimum`}
+                    </span>
+                    {confirmPassword.length > 0 && (
+                      <span className={passwordsMatch ? 'text-teal-700 font-medium' : 'text-red-700 font-medium'}>
+                        {passwordsMatch ? 'Passwords match' : 'Passwords do not match'}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </>
           ) : !mfaStep ? (
@@ -331,6 +418,9 @@ export default function AdminGate({
                 <input
                   id="wjf-admin-email"
                   type={configured ? 'text' : 'email'}
+                  autoFocus
+                  autoCapitalize="none"
+                  spellCheck={false}
                   autoComplete={configured ? 'username' : 'email'}
                   value={email}
                   onChange={(e) => {
@@ -353,6 +443,8 @@ export default function AdminGate({
                   <input
                     id="wjf-admin-username"
                     type="text"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     autoComplete="nickname"
                     value={username}
                     onChange={(e) => {
@@ -362,6 +454,9 @@ export default function AdminGate({
                     placeholder="admin"
                     className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Can be used alongside your email when signing back in later.
+                  </p>
                 </div>
               )}
 
@@ -382,6 +477,8 @@ export default function AdminGate({
                       setPassword(e.target.value);
                       clearFormError();
                     }}
+                    onKeyUp={handlePasswordKeyCheck}
+                    onKeyDown={handlePasswordKeyCheck}
                     placeholder={configured ? 'Enter your password' : 'Minimum 8 characters'}
                     className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                   />
@@ -398,6 +495,11 @@ export default function AdminGate({
                     )}
                   </button>
                 </div>
+                {capsLockOn && (
+                  <p className="mt-1 text-[11px] text-amber-700 font-medium">
+                    Caps Lock is turned on.
+                  </p>
+                )}
               </div>
 
               {!configured && (
@@ -418,6 +520,8 @@ export default function AdminGate({
                         setConfirmPassword(e.target.value);
                         clearFormError();
                       }}
+                      onKeyUp={handlePasswordKeyCheck}
+                      onKeyDown={handlePasswordKeyCheck}
                       placeholder="Re-enter password"
                       className="w-full pl-3 pr-10 py-2 text-sm bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700/20 focus:border-teal-700"
                     />
@@ -436,8 +540,8 @@ export default function AdminGate({
                   </div>
                   {(password.length > 0 || confirmPassword.length > 0) && (
                     <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-                      <span className={password.length >= 8 ? 'text-teal-700 font-medium' : ''}>
-                        {password.length >= 8 ? '8+ chars ready' : `${password.length}/8 chars minimum`}
+                      <span className={passwordReady ? 'text-teal-700 font-medium' : ''}>
+                        {passwordReady ? '8+ chars ready' : `${password.length}/8 chars minimum`}
                       </span>
                       {confirmPassword.length > 0 && (
                         <span className={passwordsMatch ? 'text-teal-700 font-medium' : 'text-red-700 font-medium'}>
@@ -488,6 +592,7 @@ export default function AdminGate({
           {(error || externalError) && (
             <div
               role="alert"
+              aria-live="polite"
               className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2"
             >
               {error || externalError}
@@ -515,24 +620,11 @@ export default function AdminGate({
               : 'Create Admin Account & Launch'}
           </button>
 
-          {configured && !mfaStep && (hasDeletionSeedRecovery || recoveryMode) && (
-            <div className="pt-1 text-center">
-              <button
-                type="button"
-                onClick={() => {
-                  setRecoveryMode((prev) => !prev);
-                  setPassword('');
-                  setConfirmPassword('');
-                  setDeletionSeedInput('');
-                  clearFormError();
-                }}
-                className="text-xs text-slate-600 hover:text-slate-900 underline"
-              >
-                {recoveryMode
-                  ? 'Back to Sign In'
-                  : 'Forgot password? Reset with 8-word Deletion Seed'}
-              </button>
-            </div>
+          {configured && !mfaStep && !recoveryMode && (
+            <p className="text-[11px] text-slate-500 text-center leading-relaxed">
+              Root administrator account is claimed on this server. End-users register through your app via{' '}
+              <span className="font-mono">/api/v1/auth/register</span> or inside the Auth panel.
+            </p>
           )}
         </form>
 

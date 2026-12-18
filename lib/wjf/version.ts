@@ -1,5 +1,5 @@
 // Studio console version & pure semver helpers (client + server safe).
-export const WJF_STUDIO_VERSION = '0.12.0';
+export const WJF_STUDIO_VERSION = '0.14.0';
 export const WJF_RELEASE_STAGE = 'BETA';
 export const WJF_VERSION_LABEL = `v${WJF_STUDIO_VERSION} ${WJF_RELEASE_STAGE}`;
 

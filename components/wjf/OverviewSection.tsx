@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy, Download, ExternalLink } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Download, ExternalLink } from 'lucide-react';
 import type { NavSectionId, OverviewData } from './types';
 
 interface OverviewSectionProps {
@@ -88,16 +88,19 @@ const { token, user } = await res.json();`;
   const activeTokensCount = data.apiTokens.filter((t) => !t.revoked).length;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Summary Metrics Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <button
           type="button"
           onClick={() => onNavigate('database')}
-          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-lg p-4 transition-colors"
+          className="group text-left bg-white border border-slate-200 hover:border-teal-600/60 rounded-lg p-4 sm:p-5 transition-colors"
         >
-          <span className="text-xs text-slate-500">Database Tables</span>
-          <div className="mt-1 text-2xl font-display font-bold text-slate-900 tabular-nums">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">Database Tables</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors" aria-hidden="true" />
+          </div>
+          <div className="mt-1.5 text-2xl font-display font-bold text-slate-900 tabular-nums">
             {data.tables.length}
           </div>
           <span className="mt-1 block text-xs text-slate-600">
@@ -108,10 +111,13 @@ const { token, user } = await res.json();`;
         <button
           type="button"
           onClick={() => onNavigate('storage')}
-          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-lg p-4 transition-colors"
+          className="group text-left bg-white border border-slate-200 hover:border-teal-600/60 rounded-lg p-4 sm:p-5 transition-colors"
         >
-          <span className="text-xs text-slate-500">Storage Objects</span>
-          <div className="mt-1 text-2xl font-display font-bold text-slate-900 tabular-nums">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">Storage Objects</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors" aria-hidden="true" />
+          </div>
+          <div className="mt-1.5 text-2xl font-display font-bold text-slate-900 tabular-nums">
             {data.objects.length}
           </div>
           <span className="mt-1 block text-xs text-slate-600 tabular-nums">
@@ -122,10 +128,13 @@ const { token, user } = await res.json();`;
         <button
           type="button"
           onClick={() => onNavigate('auth')}
-          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-lg p-4 transition-colors"
+          className="group text-left bg-white border border-slate-200 hover:border-teal-600/60 rounded-lg p-4 sm:p-5 transition-colors"
         >
-          <span className="text-xs text-slate-500">Registered App Users</span>
-          <div className="mt-1 text-2xl font-display font-bold text-slate-900 tabular-nums">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">Registered App Users</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors" aria-hidden="true" />
+          </div>
+          <div className="mt-1.5 text-2xl font-display font-bold text-slate-900 tabular-nums">
             {data.appUsers.length}
           </div>
           <span className="mt-1 block text-xs text-slate-600">
@@ -136,10 +145,13 @@ const { token, user } = await res.json();`;
         <button
           type="button"
           onClick={() => onNavigate('tokens')}
-          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-lg p-4 transition-colors"
+          className="group text-left bg-white border border-slate-200 hover:border-teal-600/60 rounded-lg p-4 sm:p-5 transition-colors"
         >
-          <span className="text-xs text-slate-500">Active API Tokens</span>
-          <div className="mt-1 text-2xl font-display font-bold text-slate-900 tabular-nums">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">Active API Tokens</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors" aria-hidden="true" />
+          </div>
+          <div className="mt-1.5 text-2xl font-display font-bold text-slate-900 tabular-nums">
             {activeTokensCount}
           </div>
           <span className="mt-1 block text-xs text-slate-600 tabular-nums">
@@ -242,7 +254,7 @@ const { token, user } = await res.json();`;
               Endpoint base: <span className="font-mono text-slate-700">{baseUrl}/api/v1</span>
             </p>
           </div>
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
             <button
               type="button"
               onClick={() => setSnippetTab('storage')}
@@ -283,7 +295,7 @@ const { token, user } = await res.json();`;
           <button
             type="button"
             onClick={() => copyText('api-snippet', activeSnippet)}
-            className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 rounded whitespace-nowrap"
+            className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded whitespace-nowrap"
           >
             {copiedId === 'api-snippet' ? (
               <>
@@ -297,7 +309,7 @@ const { token, user } = await res.json();`;
               </>
             )}
           </button>
-          <pre className="bg-slate-900 text-slate-100 font-mono text-xs p-4 rounded-md overflow-x-auto leading-relaxed">
+          <pre className="bg-slate-900 text-slate-100 font-mono text-xs p-4 pt-11 sm:pt-4 sm:pr-24 rounded-md overflow-x-auto leading-relaxed">
             {activeSnippet}
           </pre>
         </div>

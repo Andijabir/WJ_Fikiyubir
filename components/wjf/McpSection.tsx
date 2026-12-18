@@ -16,6 +16,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { copyTextSafely } from '@/lib/wjf/clipboard';
+import {
+  buildWjfMcpClientPresets,
+  type WjfMcpClientId,
+} from '@/lib/wjf/mcp-clients';
 import { getWjfMcpDocSections } from '@/lib/wjf/mcp-docs';
 import {
   isAiStudioPreviewOrigin,
@@ -144,6 +148,8 @@ export default function McpSection({
   const [fullAuthError, setFullAuthError] = useState<string | null>(null);
   const [fullAuthBusy, setFullAuthBusy] = useState(false);
 
+  const [selectedClient, setSelectedClient] = useState<WjfMcpClientId>('generic');
+
   const fallbackOrigin = origin || 'http://localhost:3000';
   const effectiveOrigin = data.mcp.publicBaseUrl || fallbackOrigin;
   const mcpUrl = `${effectiveOrigin}${data.mcp.endpointPath}`;
@@ -156,20 +162,9 @@ export default function McpSection({
     data.mcp.mode === 'full_authority' || Boolean(data.mcp.publicBaseUrl) || tunnelRunning;
   const activeTunnelError = tunnelError ?? data.tunnel?.error ?? null;
 
-  const clientConfig = JSON.stringify(
-    {
-      mcpServers: {
-        'wj-fikiyubir': {
-          url: mcpUrl,
-          headers: {
-            Authorization: 'Bearer YOUR_WJF_MCP_TOKEN',
-          },
-        },
-      },
-    },
-    null,
-    2
-  );
+  const clientPresets = buildWjfMcpClientPresets(mcpUrl);
+  const activeClientPreset =
+    clientPresets.find((preset) => preset.id === selectedClient) ?? clientPresets[0];
 
   function copyValue(id: string, text: string) {
     copyTextSafely(text);
@@ -540,7 +535,7 @@ export default function McpSection({
               AI Studio Preview URL Blocks External MCP Agents (HTTP 302)
             </div>
             <p className="text-amber-900 leading-relaxed">
-              This preview link (<span className="font-mono">{origin}</span>) sits behind a platform browser cookie check, so external agents such as OpenBot receive a <span className="font-mono">302</span> redirect before reaching <span className="font-mono">/api/v1/mcp</span>. Click <strong>Start Cloudflared Tunnel</strong> below to expose a live public link for OpenBot, or save a custom domain URL.
+              This preview link (<span className="font-mono">{origin}</span>) sits behind a platform browser cookie check, so external MCP agents (Codex CLI, Claude Code, Antigravity, Grok Build, OpenCode, Pi, OpenBot) receive a <span className="font-mono">302</span> redirect before reaching <span className="font-mono">/api/v1/mcp</span>. Click <strong>Start Cloudflared Tunnel</strong> below to expose a live public link for any MCP client, or save a custom domain URL.
             </p>
           </div>
         </div>
@@ -550,7 +545,7 @@ export default function McpSection({
         <div className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-slate-700">
           <Globe className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            Currently viewing on <span className="font-mono text-slate-900">{fallbackOrigin}</span>. Click <strong>Start Cloudflared Tunnel</strong> below to generate a public HTTPS endpoint for OpenBot.
+            Currently viewing on <span className="font-mono text-slate-900">{fallbackOrigin}</span>. Compatible with Codex CLI, Claude Code, Antigravity, Grok Build, OpenCode, Pi, OpenBot, and any MCP client — or click <strong>Start Cloudflared Tunnel</strong> below to expose a public HTTPS endpoint.
           </span>
         </div>
       )}
@@ -707,7 +702,7 @@ export default function McpSection({
               Read &amp; Propose: Code Review &amp; Response Handshake
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              1) AI proposes changes and gives you a 6-char Challenge Code · 2) Enter the Challenge Code below to inspect what the AI coded before generating a Response Code · 3) Give the Response Code to your AI to commit it to WJF.
+              Human-in-the-loop verification flow before any proposed code, SQL, route, or storage delete commits.
             </p>
           </div>
           <button
@@ -720,10 +715,25 @@ export default function McpSection({
           </button>
         </div>
 
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+          <div className="border border-slate-200 rounded-md px-3 py-2 bg-slate-50/70">
+            <span className="font-mono font-semibold text-slate-800">1. Propose</span>
+            <p className="text-slate-600 mt-0.5">AI proposes changes and sends a 6-char Challenge Code.</p>
+          </div>
+          <div className="border border-slate-200 rounded-md px-3 py-2 bg-slate-50/70">
+            <span className="font-mono font-semibold text-slate-800">2. Review</span>
+            <p className="text-slate-600 mt-0.5">Enter the Challenge Code to inspect the exact diff/code first.</p>
+          </div>
+          <div className="border border-slate-200 rounded-md px-3 py-2 bg-slate-50/70">
+            <span className="font-mono font-semibold text-slate-800">3. Commit</span>
+            <p className="text-slate-600 mt-0.5">Give the generated Response Code back to your AI to commit.</p>
+          </div>
+        </div>
+
         {data.mcpHandshake && (
           <div
             data-testid="wjf-handshake-cycle-status"
-            className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border text-xs ${
+            className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border text-xs tabular-nums ${
               data.mcpHandshake.rotationDeferred || data.mcpHandshake.activePayloadCount > 0
                 ? 'bg-amber-50/70 border-amber-200 text-amber-900'
                 : 'bg-slate-50 border-slate-200 text-slate-700'
@@ -1030,7 +1040,7 @@ export default function McpSection({
           </h2>
 
           <label
-            className={`flex items-center justify-between p-3 border border-slate-200 rounded-md ${
+            className={`flex items-center justify-between gap-4 p-3 border border-slate-200 rounded-md ${
               tokenAuthLocked ? 'bg-slate-50 cursor-not-allowed' : 'cursor-pointer'
             }`}
           >
@@ -1055,11 +1065,11 @@ export default function McpSection({
               disabled={tokenAuthLocked}
               checked={tokenAuthLocked || (pendingFlags.requireToken ?? data.mcp.requireToken)}
               onChange={(e) => toggleFlag('requireToken', e.target.checked)}
-              className="accent-teal-700"
+              className="accent-teal-700 shrink-0"
             />
           </label>
 
-          <label className="flex items-center justify-between p-3 border border-slate-200 rounded-md cursor-pointer">
+          <label className="flex items-center justify-between gap-4 p-3 border border-slate-200 rounded-md cursor-pointer">
             <div>
               <span className="block text-sm font-medium text-slate-900">
                 Censored Mode (Schema-Only Redacted Data)
@@ -1072,7 +1082,7 @@ export default function McpSection({
               type="checkbox"
               checked={pendingFlags.censored ?? data.mcp.censored}
               onChange={(e) => toggleFlag('censored', e.target.checked)}
-              className="accent-teal-700"
+              className="accent-teal-700 shrink-0"
             />
           </label>
 
@@ -1096,7 +1106,7 @@ export default function McpSection({
             ).map(([key, desc]) => (
               <label
                 key={key}
-                className="flex items-center justify-between px-3 py-2 border border-slate-200 rounded-md cursor-pointer"
+                className="flex items-center justify-between gap-4 px-3 py-2 border border-slate-200 rounded-md cursor-pointer"
               >
                 <div>
                   <span className="block text-xs font-mono font-medium text-slate-900">{key}</span>
@@ -1106,7 +1116,7 @@ export default function McpSection({
                   type="checkbox"
                   checked={data.mcp.allowedTools[key]}
                   onChange={() => toggleTool(key)}
-                  className="accent-teal-700"
+                  className="accent-teal-700 shrink-0"
                 />
               </label>
             ))}
@@ -1164,15 +1174,15 @@ export default function McpSection({
             )}
           </form>
 
-          {/* Agent Client JSON */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
+          {/* Multi-Agent Client Configuration */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-base font-semibold text-slate-900">
                 Agent Client Configuration
               </h2>
               <button
                 type="button"
-                onClick={() => copyValue('client-cfg', clientConfig)}
+                onClick={() => copyValue('client-cfg', activeClientPreset.code)}
                 className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:text-teal-800 whitespace-nowrap"
               >
                 {copiedId === 'client-cfg' ? (
@@ -1183,23 +1193,59 @@ export default function McpSection({
                 ) : (
                   <>
                     <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    Copy JSON
+                    Copy {activeClientPreset.formatLabel}
                   </>
                 )}
               </button>
             </div>
-            <p className="text-xs text-slate-500 mb-3">
-              Supports Streamable HTTP, SSE (<span className="font-mono">text/event-stream</span>), and an <span className="font-mono">mcp_agent</span> token via{' '}
+            <p className="text-xs text-slate-500">
+              Connect any MCP client over Streamable HTTP or SSE using an{' '}
+              <span className="font-mono">mcp_agent</span> token via{' '}
               <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>, raw{' '}
               <span className="font-mono">Authorization: wjf_...</span>, or{' '}
               <span className="font-mono">x-wjf-key</span>.
             </p>
+
+            <div
+              role="tablist"
+              aria-label="Select MCP agent client preset"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {clientPresets.map((preset) => {
+                const isSelected = activeClientPreset.id === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setSelectedClient(preset.id)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-slate-900 border-slate-900 text-white'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span className="font-mono">{activeClientPreset.configPathHint}</span>
+              <span>{activeClientPreset.formatLabel}</span>
+            </div>
+
             <pre
               data-testid="mcp-client-config-json"
-              className="bg-slate-900 text-slate-100 font-mono text-xs p-4 rounded-md overflow-x-auto"
+              className="bg-slate-900 text-slate-100 font-mono text-xs p-4 rounded-md overflow-x-auto leading-relaxed"
             >
-              {clientConfig}
+              {activeClientPreset.code}
             </pre>
+            <p className="text-[11px] text-slate-500">
+              Third-party agent logos are intentionally omitted unless verified official brand assets are bundled.
+            </p>
           </div>
 
           {/* One-Click Cloudflared Tunnel Launcher */}
@@ -1207,7 +1253,7 @@ export default function McpSection({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Cloudflared Public Tunnel (OpenBot)
+                  Cloudflared Public Tunnel (Any MCP Agent)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Launches <span className="font-mono">cloudflared</span> behind a local MCP-only proxy (<span className="font-mono">/api/v1/mcp</span>, <span className="font-mono">/api/v1/mcp/docs</span>, and <span className="font-mono">/api/v1/health</span> only — Admin Console and <span className="font-mono">/api/admin/*</span> return <span className="font-mono">403</span>).
@@ -1245,7 +1291,7 @@ export default function McpSection({
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                      Copy OpenBot URL
+                      Copy MCP URL
                     </>
                   )}
                 </button>

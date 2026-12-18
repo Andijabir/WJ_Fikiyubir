@@ -27,15 +27,16 @@ export function getWjfMcpDocSections(baseUrl?: string): WjfMcpDocsSections {
     '- **full_authority**: AI calls `apply_change({ kind, title, payload })` (or `propose_change`) or `delete_storage_object({ bucket, key })` to apply SQL changes, deploy functions, add gateway routes, or delete storage objects immediately without challenge codes.',
     '- **Censored Mode (`censored: true`)**: AI can read schemas and author code/DDL, while table row strings/URLs, auth user emails, storage keys, analytics paths, and notification bodies are redacted. `WHERE` and `SUBSTR` probing queries are blocked to prevent data exfiltration.',
     '',
-    '### Endpoints, Discovery & OpenBot Connection',
+    '### Endpoints, Discovery & Multi-Agent Connection',
     `- **MCP Streamable HTTP / SSE Endpoint**: \`${mcpUrl}\``,
     `- **Public Docs (Markdown / JSON)**: \`${docsUrl}\` (\`?format=json\` or \`?topic=modes|payloads|handler|storage|ui\`)`,
+    '- **Compatible Agents**: Connects to **OpenAI Codex CLI**, **Claude Code**, **Antigravity**, **Grok Build**, **OpenCode**, **Pi**, **OpenBot**, **Cursor**, **Windsurf**, and any standard Streamable HTTP / SSE MCP client.',
     '- **Supported JSON-RPC Methods**: `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read` (`wjf://docs`, `wjf://docs/modes`, `wjf://docs/payloads`, `wjf://docs/handler`, `wjf://docs/storage`, `wjf://docs/ui`), `prompts/list`, `prompts/get` (`wjf_quickstart`), and JSON-RPC batch arrays.',
     '- **Accepted Auth Headers** (`mcp_agent` or `service_role` scoped API token):',
     '  - `Authorization: Bearer <token>`',
     '  - `Authorization: <wjf_token>` (raw token)',
     '  - `x-wjf-key: <token>`',
-    '- **Note on Preview URLs**: AI Studio preview links (`*.run.app` behind `ais-dev-*`) enforce a browser cookie redirect before requests reach `/api/v1/mcp`. Use the **Quick Public Tunnel (Cloudflared)** in **MCP Bridge** or deploy via Docker / `install.sh` to connect external agents like OpenBot.',
+    '- **Note on Preview URLs**: AI Studio preview links (`*.run.app` behind `ais-dev-*`) enforce a browser cookie redirect before requests reach `/api/v1/mcp`. Use the **Cloudflared Public Tunnel** in **MCP Bridge** or deploy via Docker / `install.sh` to connect external agents (Codex CLI, Claude Code, Antigravity, Grok Build, OpenCode, Pi, OpenBot, etc.).',
   ].join('\n');
 
   const payloads = [
@@ -128,7 +129,7 @@ export function getWjfMcpDocSections(baseUrl?: string): WjfMcpDocsSections {
     '',
     'Storage deletion follows your configured MCP Authority Mode without any extra toggle:',
     '- **Option A — Delete directly as Admin (Web UI)**: Open **Storage** -> pick the bucket -> click the **Delete** button on the file card.',
-    '- **Option B — Delete in `full_authority` mode (AI / OpenBot)**:',
+    '- **Option B — Delete in `full_authority` mode (AI Agents / Full Authority)**:',
     '  - Call MCP tool `delete_storage_object({ bucket: "public-assets", key: "wjf-sample-banner.svg" })`, OR',
     '  - Call `apply_change({ kind: "storage_delete", title: "...", payload: { bucket: "public-assets", key: "wjf-sample-banner.svg" } })`, OR',
     '  - Run `rm -rf public-assets/wjf-sample-banner.svg` or `wjf storage rm public-assets/wjf-sample-banner.svg` inside `run_terminal`.',

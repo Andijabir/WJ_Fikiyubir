@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateApiKey } from '@/lib/wjf/auth';
-import { hashPassword, signToken } from '@/lib/wjf/crypto';
+import { hashApiKey, hashPassword, signToken } from '@/lib/wjf/crypto';
 import { checkRateLimit, getClientIp } from '@/lib/wjf/rate-limit';
 import { addNotification, getState, recordAnalytics, saveState } from '@/lib/wjf/store';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export async function POST(req: NextRequest) {
   const start = Date.now();
@@ -26,16 +28,20 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object') {
+    return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+  }
+
   const email = String(body?.email ?? '').trim().toLowerCase();
   const name = String(body?.name ?? '').trim();
   const password = String(body?.password ?? '');
 
-  if (!email || !email.includes('@')) {
+  if (!EMAIL_RE.test(email)) {
     return NextResponse.json({ error: 'Valid email is required' }, { status: 400 });
   }
-  if (password.length < state.authPolicy.minPasswordLength) {
+  if (password.length < state.authPolicy.minPasswordLength || password.trim().length === 0) {
     return NextResponse.json(
-      { error: `Password must be at least ${state.authPolicy.minPasswordLength} characters` },
+      { error: `Password must be at least ${state.authPolicy.minPasswordLength} non-empty characters` },
       { status: 400 }
     );
   }
@@ -43,15 +49,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Email already registered' }, { status: 409 });
   }
 
+  const requiresVerification = Boolean(state.authPolicy.requireEmailVerification);
+  const verificationToken = requiresVerification
+    ? crypto.randomBytes(24).toString('base64url')
+    : null;
+
   const user = {
     id: `usr_${crypto.randomBytes(6).toString('hex')}`,
     email,
     name: name || email.split('@')[0],
     role: 'user' as const,
     status: 'active' as const,
+    emailVerified: !requiresVerification,
+    verificationTokenHash: verificationToken ? hashApiKey(verificationToken) : null,
     passwordHash: hashPassword(password),
     createdAt: new Date().toISOString(),
-    lastSignInAt: new Date().toISOString(),
+    lastSignInAt: requiresVerification ? null : new Date().toISOString(),
   };
 
   state.appUsers.unshift(user);
@@ -61,13 +74,10 @@ export async function POST(req: NextRequest) {
     category: 'auth',
     severity: 'info',
     title: 'New End-User Registered',
-    message: `${email} signed up via public Auth API.`,
+    message: requiresVerification
+      ? `${email} registered via public Auth API (pending email verification).`
+      : `${email} signed up via public Auth API.`,
   });
-
-  const token = signToken(
-    { sub: user.id, email: user.email, role: 'app_user' },
-    state.authPolicy.jwtExpiryHours * 3600
-  );
 
   recordAnalytics({
     method: 'POST',
@@ -77,11 +87,40 @@ export async function POST(req: NextRequest) {
     source: 'public_api',
   });
 
+  if (requiresVerification) {
+    return NextResponse.json(
+      {
+        ok: true,
+        requiresVerification: true,
+        verificationToken,
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          emailVerified: false,
+        },
+      },
+      { status: 201 }
+    );
+  }
+
+  const token = signToken(
+    { sub: user.id, email: user.email, role: 'app_user' },
+    state.authPolicy.jwtExpiryHours * 3600
+  );
+
   return NextResponse.json(
     {
       ok: true,
       token,
-      user: { id: user.id, email: user.email, name: user.name, role: user.role },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        emailVerified: true,
+      },
     },
     { status: 201 }
   );

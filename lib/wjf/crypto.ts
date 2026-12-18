@@ -6,6 +6,8 @@ import type { ApiKeyScope } from './types';
 
 const globalForSecret = globalThis as unknown as {
   __wjfFallbackSecret?: Buffer;
+  __wjfFallbackSecretFile?: string;
+  __wjfFallbackSecretMtimeMs?: number;
 };
 
 function getSessionSecretFilePath(): string {
@@ -19,15 +21,34 @@ export function getSessionSecret(): Buffer {
   if (envSecret && envSecret.trim().length >= 16) {
     return Buffer.from(envSecret.trim(), 'utf8');
   }
-  if (globalForSecret.__wjfFallbackSecret) {
-    return globalForSecret.__wjfFallbackSecret;
-  }
+
   const secretFile = getSessionSecretFilePath();
+  if (
+    globalForSecret.__wjfFallbackSecret &&
+    globalForSecret.__wjfFallbackSecretFile === secretFile &&
+    fs.existsSync(secretFile)
+  ) {
+    try {
+      const mtimeMs = fs.statSync(secretFile).mtimeMs;
+      if (globalForSecret.__wjfFallbackSecretMtimeMs === mtimeMs) {
+        return globalForSecret.__wjfFallbackSecret;
+      }
+    } catch {
+      // Reload from disk if stat fails
+    }
+  }
+
   try {
     if (fs.existsSync(secretFile)) {
       const hex = fs.readFileSync(secretFile, 'utf8').trim();
       if (/^[a-f0-9]{64,}$/i.test(hex)) {
         globalForSecret.__wjfFallbackSecret = Buffer.from(hex, 'hex');
+        globalForSecret.__wjfFallbackSecretFile = secretFile;
+        try {
+          globalForSecret.__wjfFallbackSecretMtimeMs = fs.statSync(secretFile).mtimeMs;
+        } catch {
+          globalForSecret.__wjfFallbackSecretMtimeMs = Date.now();
+        }
         return globalForSecret.__wjfFallbackSecret;
       }
     }
@@ -37,17 +58,21 @@ export function getSessionSecret(): Buffer {
 
   const fresh = crypto.randomBytes(32);
   globalForSecret.__wjfFallbackSecret = fresh;
+  globalForSecret.__wjfFallbackSecretFile = secretFile;
   try {
     fs.mkdirSync(path.dirname(secretFile), { recursive: true });
     fs.writeFileSync(secretFile, fresh.toString('hex'), { mode: 0o600 });
+    globalForSecret.__wjfFallbackSecretMtimeMs = fs.statSync(secretFile).mtimeMs;
   } catch {
-    // Non-fatal if directory is temporarily read-only
+    globalForSecret.__wjfFallbackSecretMtimeMs = undefined;
   }
   return fresh;
 }
 
 export function resetSessionSecret(): void {
   globalForSecret.__wjfFallbackSecret = undefined;
+  globalForSecret.__wjfFallbackSecretFile = undefined;
+  globalForSecret.__wjfFallbackSecretMtimeMs = undefined;
   const secretFile = getSessionSecretFilePath();
   try {
     if (fs.existsSync(secretFile)) {
